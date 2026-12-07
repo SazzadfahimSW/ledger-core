@@ -17,13 +17,15 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" />
   </ItemGroup>
   <ItemGroup>
-    <None Include="..\..\db\migrations\*.sql"
-        Link="db\migrations\%(Filename)%(Extension)"
-        CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\db\migrations\*.sql" Link="db\migrations\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
     <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Ledger.Api\Ledger.Api.csproj" />
   </ItemGroup>
 
 </Project>
