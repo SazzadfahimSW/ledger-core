@@ -9,9 +9,7 @@ public class PostgresSmokeTests
     [Fact]
     public async Task Can_connect_to_postgres_and_run_a_query()
     {
-        await using var pg = new PostgreSqlBuilder()
-            .WithImage("postgres:17-alpine")
-            .Build();
+        await using var pg = new PostgreSqlBuilder("postgres:17-alpine").Build();
 
         await pg.StartAsync();
 
