@@ -1,41 +1,58 @@
-var builder = WebApplication.CreateBuilder(args);
+using DbUp;
+using Ledger.Api;
 
-// Add services to the container.
-// Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
-builder.Services.AddOpenApi();
+    var builder = WebApplication.CreateBuilder(args);
 
-var app = builder.Build();
+    var connectionString = builder.Configuration.GetConnectionString("Ledger")
+        ?? throw new InvalidOperationException("ConnectionStrings:Ledger is not configured");
 
-// Configure the HTTP request pipeline.
-if (app.Environment.IsDevelopment())
-{
-    app.MapOpenApi();
-}
+    builder.Services.AddSingleton(new LedgerStore(connectionString));
+    builder.Services.AddProblemDetails();
+    builder.Services.AddExceptionHandler<LedgerExceptionHandler>();
 
-app.UseHttpsRedirection();
+    var app = builder.Build();
 
-var summaries = new[]
-{
-    "Freezing", "Bracing", "Chilly", "Cool", "Mild", "Warm", "Balmy", "Hot", "Sweltering", "Scorching"
-};
+    app.UseExceptionHandler();
 
-app.MapGet("/weatherforecast", () =>
-{
-    var forecast =  Enumerable.Range(1, 5).Select(index =>
-        new WeatherForecast
-        (
-            DateOnly.FromDateTime(DateTime.Now.AddDays(index)),
-            Random.Shared.Next(-20, 55),
-            summaries[Random.Shared.Next(summaries.Length)]
-        ))
-        .ToArray();
-    return forecast;
-})
-.WithName("GetWeatherForecast");
+    if (app.Environment.IsDevelopment())
+    {
+        var migrations = Path.Combine(AppContext.BaseDirectory, "db", "migrations");
 
-app.Run();
+        var upgrader = DeployChanges.To
+            .PostgresqlDatabase(connectionString)
+            .WithScriptsFromFileSystem(migrations)
+            .LogToConsole()
+            .Build();
 
-record WeatherForecast(DateOnly Date, int TemperatureC, string? Summary)
-{
-    public int TemperatureF => 32 + (int)(TemperatureC / 0.5556);
-}
+        var result = upgrader.PerformUpgrade();
+        if (!result.Successful) throw result.Error;
+    }
+
+    app.MapPost("/accounts", async (CreateAccountRequest req, LedgerStore store, CancellationToken ct) =>
+    {
+        var id = await store.CreateAccountAsync(req.Code, req.Name, req.Kind, req.Currency, ct);
+        return Results.Created($"/accounts/{id}", new { id });
+    });
+
+    app.MapPost("/entries", async (PostEntryRequest req, LedgerStore store, CancellationToken ct) =>
+    {
+        var lines = req.Lines
+            .Select(l => new NewEntryLine(l.AccountId, l.Currency, l.AmountMinor))
+            .ToList();
+
+        var id = await store.PostEntryAsync(
+            req.IdempotencyKey,
+            req.Description,
+            req.OccurredAt ?? DateTimeOffset.UtcNow,
+            lines,
+            ct);
+
+        return Results.Created($"/entries/{id}", new { id });
+    });
+
+    app.MapGet("/accounts/{id:guid}/balance", async (Guid id, LedgerStore store, CancellationToken ct) =>
+        Results.Ok(new { accountId = id, balanceMinor = await store.GetBalanceMinorAsync(id, ct) }));
+
+    app.Run();
+
+public partial class Program { }
