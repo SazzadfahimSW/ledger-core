@@ -27,7 +27,7 @@ Content-Type: application/json
   ]
 }
 
-### same key again — expect 409
+### same key again — expected 409
 POST {{host}}/entries
 Content-Type: application/json
 
@@ -40,7 +40,7 @@ Content-Type: application/json
   ]
 }
 
-### unbalanced — expect 422
+### unbalanced — expected 422
 POST {{host}}/entries
 Content-Type: application/json
 

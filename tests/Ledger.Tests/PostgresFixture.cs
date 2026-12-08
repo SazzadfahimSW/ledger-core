@@ -14,7 +14,7 @@ public sealed class PostgresFixture : IAsyncLifetime
     public async Task InitializeAsync()
     {
         await _container.StartAsync();
-        ConnectionString = _container.GetConnectionString();
+        ConnectionString = _container.GetConnectionString() + ";Include Error Detail=true";
 
         var migrations = Path.Combine(AppContext.BaseDirectory, "db", "migrations");
 
