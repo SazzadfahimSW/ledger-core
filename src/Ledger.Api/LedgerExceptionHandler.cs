@@ -10,6 +10,7 @@ public sealed class LedgerExceptionHandler : IExceptionHandler
         var (status, title) = exception switch
         {
             UnbalancedEntryException => (StatusCodes.Status422UnprocessableEntity, "Entry is not balanced"),
+            DuplicateAccountException => (StatusCodes.Status409Conflict, "Account code already exists"),
             DuplicateEntryException => (StatusCodes.Status409Conflict, "Idempotency key already used"),
             ArgumentException => (StatusCodes.Status400BadRequest, "Invalid request"),
             _ => (0, string.Empty)

@@ -11,3 +11,8 @@ public sealed class DuplicateEntryException : Exception
 {
     public DuplicateEntryException(string message, Exception? inner = null) : base(message, inner) { }
 }
+
+public sealed class DuplicateAccountException : Exception
+{
+    public DuplicateAccountException(string message, Exception? inner = null) : base(message, inner) { }
+}

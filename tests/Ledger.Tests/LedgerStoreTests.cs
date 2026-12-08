@@ -66,5 +66,15 @@ public class LedgerStoreTests
         Assert.Equal(0L, await _store.GetBalanceMinorAsync(account));
     }
 
+    [Fact]
+    public async Task Reusing_an_account_code_throws()
+    {
+        var code = Code("cash");
+        await _store.CreateAccountAsync(code, "Cash", "asset", "USD");
+
+        await Assert.ThrowsAsync<DuplicateAccountException>(() =>
+            _store.CreateAccountAsync(code, "Cash again", "asset", "USD"));
+    }
+
     private static string Code(string prefix) => $"{prefix}-{Guid.NewGuid():N}";
 }

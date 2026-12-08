@@ -6,13 +6,13 @@
 POST {{host}}/accounts
 Content-Type: application/json
 
-{ "code": "cash-001", "name": "Cash", "kind": "asset", "currency": "USD" }
+{ "code": "cash-002", "name": "Cash", "kind": "asset", "currency": "USD" }
 
 ### create revenue account
 POST {{host}}/accounts
 Content-Type: application/json
 
-{ "code": "revenue-001", "name": "Revenue", "kind": "revenue", "currency": "USD" }
+{ "code": "revenue-002", "name": "Revenue", "kind": "revenue", "currency": "USD" }
 
 ### balanced entry
 POST {{host}}/entries
@@ -22,8 +22,8 @@ Content-Type: application/json
   "idempotencyKey": "demo-1",
   "description": "first sale",
   "lines": [
-    { "accountId": "PASTE-CASH-ID",    "currency": "USD", "amountMinor":  2500 },
-    { "accountId": "PASTE-REVENUE-ID", "currency": "USD", "amountMinor": -2500 }
+    { "accountId": "e8dff9b4-59e4-44b6-8045-765007d994d9",    "currency": "USD", "amountMinor":  2500 },
+    { "accountId": "0ff3fa0c-500a-47a9-9150-f7c4868af52b", "currency": "USD", "amountMinor": -2500 }
   ]
 }
 
@@ -35,8 +35,8 @@ Content-Type: application/json
   "idempotencyKey": "demo-1",
   "description": "retry",
   "lines": [
-    { "accountId": "PASTE-CASH-ID",    "currency": "USD", "amountMinor":  2500 },
-    { "accountId": "PASTE-REVENUE-ID", "currency": "USD", "amountMinor": -2500 }
+    { "accountId": "e8dff9b4-59e4-44b6-8045-765007d994d9",    "currency": "USD", "amountMinor":  2500 },
+    { "accountId": "0ff3fa0c-500a-47a9-9150-f7c4868af52b", "currency": "USD", "amountMinor": -2500 }
   ]
 }
 
@@ -48,10 +48,10 @@ Content-Type: application/json
   "idempotencyKey": "demo-2",
   "description": "wrong",
   "lines": [
-    { "accountId": "PASTE-CASH-ID",    "currency": "USD", "amountMinor":  2500 },
-    { "accountId": "PASTE-REVENUE-ID", "currency": "USD", "amountMinor": -2400 }
+    { "accountId": "e8dff9b4-59e4-44b6-8045-765007d994d9",    "currency": "USD", "amountMinor":  2500 },
+    { "accountId": "0ff3fa0c-500a-47a9-9150-f7c4868af52b", "currency": "USD", "amountMinor": -2400 }
   ]
 }
 
 ### balance
-GET {{host}}/accounts/PASTE-CASH-ID/balance
+GET {{host}}/accounts/e8dff9b4-59e4-44b6-8045-765007d994d9/balance

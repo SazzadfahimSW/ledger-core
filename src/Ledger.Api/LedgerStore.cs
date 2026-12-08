@@ -9,7 +9,7 @@ public sealed class LedgerStore
     public LedgerStore(string connectionString) => _connectionString = connectionString;
 
     public async Task<Guid> CreateAccountAsync(
-        string code, string name, string kind, string currency, CancellationToken ct = default)
+    string code, string name, string kind, string currency, CancellationToken ct = default)
     {
         var id = Guid.NewGuid();
 
@@ -27,8 +27,17 @@ public sealed class LedgerStore
         cmd.Parameters.AddWithValue("kind", kind);
         cmd.Parameters.AddWithValue("currency", currency);
 
-        await cmd.ExecuteNonQueryAsync(ct);
-        return id;
+        try
+        {
+            await cmd.ExecuteNonQueryAsync(ct);
+            return id;
+        }
+        catch (PostgresException ex)
+            when (ex.SqlState == PostgresErrorCodes.UniqueViolation
+                  && ex.ConstraintName == "account_code_key")
+        {
+            throw new DuplicateAccountException($"an account with code '{code}' already exists", ex);
+        }
     }
 
     public async Task<Guid> PostEntryAsync(
