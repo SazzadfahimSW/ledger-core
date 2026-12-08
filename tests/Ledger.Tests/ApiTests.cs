@@ -1,0 +1,122 @@
+﻿using System.Net;
+using System.Net.Http.Json;
+using Xunit;
+
+namespace Ledger.Tests;
+
+[Collection(nameof(PostgresCollection))]
+public class ApiTests : IDisposable
+{
+    private readonly LedgerAppFactory _factory;
+    private readonly HttpClient _client;
+
+    public ApiTests(PostgresFixture db)
+    {
+        _factory = new LedgerAppFactory(db.ConnectionString);
+        _client = _factory.CreateClient();
+    }
+
+    public void Dispose()
+    {
+        _client.Dispose();
+        _factory.Dispose();
+    }
+
+    [Fact]
+    public async Task Creating_an_account_returns_201_with_an_id()
+    {
+        var response = await CreateAccountAsync(Code("cash"), "asset");
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+
+        var body = await response.Content.ReadFromJsonAsync<IdResponse>();
+        Assert.NotEqual(Guid.Empty, body!.Id);
+    }
+
+    [Fact]
+    public async Task Reusing_an_account_code_returns_409()
+    {
+        var code = Code("cash");
+        await CreateAccountAsync(code, "asset");
+
+        var response = await CreateAccountAsync(code, "asset");
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Posting_a_balanced_entry_returns_201_and_moves_the_balance()
+    {
+        var (cash, revenue) = await CreatePairAsync();
+
+        var response = await PostEntryAsync(Guid.NewGuid().ToString(), cash, revenue, 2500, -2500);
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+
+        var balance = await _client.GetFromJsonAsync<BalanceResponse>($"/accounts/{cash}/balance");
+        Assert.Equal(2500L, balance!.BalanceMinor);
+    }
+
+    [Fact]
+    public async Task Reusing_an_idempotency_key_returns_409()
+    {
+        var (cash, revenue) = await CreatePairAsync();
+        var key = Guid.NewGuid().ToString();
+
+        await PostEntryAsync(key, cash, revenue, 2500, -2500);
+        var response = await PostEntryAsync(key, cash, revenue, 2500, -2500);
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Posting_an_unbalanced_entry_returns_422()
+    {
+        var (cash, revenue) = await CreatePairAsync();
+
+        var response = await PostEntryAsync(Guid.NewGuid().ToString(), cash, revenue, 2500, -2400);
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Balance_of_an_unknown_account_is_zero_for_now()
+    {
+        var balance = await _client.GetFromJsonAsync<BalanceResponse>(
+            $"/accounts/{Guid.NewGuid()}/balance");
+
+        Assert.Equal(0L, balance!.BalanceMinor);
+    }
+
+    // ---- helpers
+
+    private static string Code(string prefix) => $"{prefix}-{Guid.NewGuid():N}";
+
+    private Task<HttpResponseMessage> CreateAccountAsync(string code, string kind) =>
+        _client.PostAsJsonAsync("/accounts", new { code, name = code, kind, currency = "USD" });
+
+    private async Task<(Guid Cash, Guid Revenue)> CreatePairAsync()
+    {
+        var cash = await (await CreateAccountAsync(Code("cash"), "asset"))
+            .Content.ReadFromJsonAsync<IdResponse>();
+        var revenue = await (await CreateAccountAsync(Code("revenue"), "revenue"))
+            .Content.ReadFromJsonAsync<IdResponse>();
+
+        return (cash!.Id, revenue!.Id);
+    }
+
+    private Task<HttpResponseMessage> PostEntryAsync(
+        string key, Guid cash, Guid revenue, long debit, long credit) =>
+        _client.PostAsJsonAsync("/entries", new
+        {
+            idempotencyKey = key,
+            description = "test",
+            lines = new[]
+            {
+                new { accountId = cash,    currency = "USD", amountMinor = debit },
+                new { accountId = revenue, currency = "USD", amountMinor = credit }
+            }
+        });
+
+    private sealed record IdResponse(Guid Id);
+    private sealed record BalanceResponse(Guid AccountId, long BalanceMinor);
+}
