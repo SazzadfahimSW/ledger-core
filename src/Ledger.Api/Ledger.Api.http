@@ -1,11 +1,57 @@
-@Ledger.Api_HostAddress = http://localhost:5092
+###@Ledger.Api_HostAddress = http://localhost:5092
 
-GET {{Ledger.Api_HostAddress}}/openapi/v1.json
-Accept: application/json
+@host = http://localhost:5119
 
-###
+### create cash account
+POST {{host}}/accounts
+Content-Type: application/json
 
-GET {{Ledger.Api_HostAddress}}/weatherforecast/
-Accept: application/json
+{ "code": "cash-001", "name": "Cash", "kind": "asset", "currency": "USD" }
 
-###
+### create revenue account
+POST {{host}}/accounts
+Content-Type: application/json
+
+{ "code": "revenue-001", "name": "Revenue", "kind": "revenue", "currency": "USD" }
+
+### balanced entry
+POST {{host}}/entries
+Content-Type: application/json
+
+{
+  "idempotencyKey": "demo-1",
+  "description": "first sale",
+  "lines": [
+    { "accountId": "PASTE-CASH-ID",    "currency": "USD", "amountMinor":  2500 },
+    { "accountId": "PASTE-REVENUE-ID", "currency": "USD", "amountMinor": -2500 }
+  ]
+}
+
+### same key again — expect 409
+POST {{host}}/entries
+Content-Type: application/json
+
+{
+  "idempotencyKey": "demo-1",
+  "description": "retry",
+  "lines": [
+    { "accountId": "PASTE-CASH-ID",    "currency": "USD", "amountMinor":  2500 },
+    { "accountId": "PASTE-REVENUE-ID", "currency": "USD", "amountMinor": -2500 }
+  ]
+}
+
+### unbalanced — expect 422
+POST {{host}}/entries
+Content-Type: application/json
+
+{
+  "idempotencyKey": "demo-2",
+  "description": "wrong",
+  "lines": [
+    { "accountId": "PASTE-CASH-ID",    "currency": "USD", "amountMinor":  2500 },
+    { "accountId": "PASTE-REVENUE-ID", "currency": "USD", "amountMinor": -2400 }
+  ]
+}
+
+### balance
+GET {{host}}/accounts/PASTE-CASH-ID/balance
