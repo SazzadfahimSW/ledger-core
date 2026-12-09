@@ -39,25 +39,27 @@ var builder = WebApplication.CreateBuilder(args);
         return Results.Created($"/accounts/{id}", new { id });
     });
 
-    app.MapPost("/entries", async (PostEntryRequest req, LedgerService store, CancellationToken ct) =>
-    {
-        var lines = req.Lines
-            .Select(l => new NewEntryLine(l.AccountId, l.Currency, l.AmountMinor))
-            .ToList();
+app.MapPost("/entries", async (PostEntryRequest req, LedgerService store, CancellationToken ct) =>
+{
+    var lines = req.Lines
+        .Select(l => new NewEntryLine(l.AccountId, new Money(l.AmountMinor, l.Currency)))
+        .ToList();
 
-        var id = await store.PostEntryAsync(
-            req.IdempotencyKey,
-            req.Description,
-            req.OccurredAt ?? DateTimeOffset.UtcNow,
-            lines,
-            ct);
+    var id = await store.PostEntryAsync(
+        req.IdempotencyKey, req.Description, req.OccurredAt ?? DateTimeOffset.UtcNow, lines, ct);
 
-        return Results.Created($"/entries/{id}", new { id });
-    });
+    return Results.Created($"/entries/{id}", new { id });
+});
 
-    app.MapGet("/accounts/{id:guid}/balance", async (Guid id, LedgerService store, CancellationToken ct) =>
-        Results.Ok(new { accountId = id, balanceMinor = await store.GetBalanceMinorAsync(id, ct) }));
+app.MapGet("/accounts/{id:guid}/balance", async (Guid id, LedgerService store, CancellationToken ct) =>
+{
+    var balance = await store.GetBalanceAsync(id, ct);
 
-    app.Run();
+    return balance is null
+        ? Results.NotFound()
+        : Results.Ok(new { accountId = id, balanceMinor = balance.AmountMinor, currency = balance.Currency });
+});
+
+app.Run();
 
 public partial class Program { }

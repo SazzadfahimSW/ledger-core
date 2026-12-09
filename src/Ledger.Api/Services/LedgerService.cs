@@ -46,12 +46,12 @@ public sealed class LedgerService
         }
     }
 
-    public async Task<long> GetBalanceMinorAsync(Guid accountId, CancellationToken ct = default)
+
+    public async Task<Money?> GetBalanceAsync(Guid accountId, CancellationToken ct = default)
     {
         await using var conn = await _db.OpenAsync(ct);
         return await _journal.ReadBalanceAsync(conn, null, accountId, ct);
     }
-
     public async Task<Guid> PostEntryAsync(
         string idempotencyKey, string description, DateTimeOffset occurredAt,
         IReadOnlyCollection<NewEntryLine> lines, CancellationToken ct = default)

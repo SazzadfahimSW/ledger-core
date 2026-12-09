@@ -45,6 +45,24 @@ public class ApiTests : IDisposable
     }
 
     [Fact]
+    public async Task Creating_an_account_with_an_unknown_kind_returns_400()
+    {
+        var response = await _client.PostAsJsonAsync("/accounts",
+            new { code = Code("x"), name = "X", kind = "banana", currency = "USD" });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Creating_an_account_with_a_bad_currency_returns_400()
+    {
+        var response = await _client.PostAsJsonAsync("/accounts",
+            new { code = Code("x"), name = "X", kind = "asset", currency = "usd" });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
     public async Task Posting_a_balanced_entry_returns_201_and_moves_the_balance()
     {
         var (cash, revenue) = await CreatePairAsync();
@@ -54,6 +72,7 @@ public class ApiTests : IDisposable
 
         var balance = await _client.GetFromJsonAsync<BalanceResponse>($"/accounts/{cash}/balance");
         Assert.Equal(2500L, balance!.BalanceMinor);
+        Assert.Equal("USD", balance.Currency);
     }
 
     [Fact]
@@ -79,12 +98,11 @@ public class ApiTests : IDisposable
     }
 
     [Fact]
-    public async Task Balance_of_an_unknown_account_is_zero_for_now()
+    public async Task Balance_of_an_unknown_account_returns_404()
     {
-        var balance = await _client.GetFromJsonAsync<BalanceResponse>(
-            $"/accounts/{Guid.NewGuid()}/balance");
+        var response = await _client.GetAsync($"/accounts/{Guid.NewGuid()}/balance");
 
-        Assert.Equal(0L, balance!.BalanceMinor);
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
 
     // ---- helpers
@@ -116,24 +134,7 @@ public class ApiTests : IDisposable
                 new { accountId = revenue, currency = "USD", amountMinor = credit }
             }
         });
-    [Fact]
-    public async Task Creating_an_account_with_an_unknown_kind_returns_400()
-    {
-        var response = await _client.PostAsJsonAsync("/accounts",
-            new { code = Code("x"), name = "X", kind = "banana", currency = "USD" });
-
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-    }
-
-    [Fact]
-    public async Task Creating_an_account_with_a_bad_currency_returns_400()
-    {
-        var response = await _client.PostAsJsonAsync("/accounts",
-            new { code = Code("x"), name = "X", kind = "asset", currency = "usd" });
-
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-    }
 
     private sealed record IdResponse(Guid Id);
-    private sealed record BalanceResponse(Guid AccountId, long BalanceMinor);
+    private sealed record BalanceResponse(Guid AccountId, long BalanceMinor, string Currency);
 }

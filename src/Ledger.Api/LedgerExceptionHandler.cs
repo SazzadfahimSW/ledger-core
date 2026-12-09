@@ -15,6 +15,8 @@ public sealed class LedgerExceptionHandler : IExceptionHandler
             InsufficientFundsException => (StatusCodes.Status422UnprocessableEntity, "Insufficient funds"),
             SerializationExhaustedException => (StatusCodes.Status503ServiceUnavailable, "Too much contention, retry"),
             ArgumentException => (StatusCodes.Status400BadRequest, "Invalid request"),
+            CurrencyMismatchException => (StatusCodes.Status400BadRequest, "Currency mismatch"),
+            AccountNotFoundException => (StatusCodes.Status404NotFound, "Account not found"),
             _ => (0, string.Empty)
         };
 
