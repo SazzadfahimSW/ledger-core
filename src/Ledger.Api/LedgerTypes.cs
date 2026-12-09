@@ -6,7 +6,7 @@ public enum TransferStrategy
     RowLock,
     Serializable
 }
-public sealed record NewEntryLine(Guid AccountId, string Currency, long AmountMinor);
+public sealed record NewEntryLine(Guid AccountId, Money Amount);
 
 public sealed class UnbalancedEntryException : Exception
 {
@@ -29,4 +29,13 @@ public sealed class InsufficientFundsException : Exception
 public sealed class SerializationExhaustedException : Exception
 {
     public SerializationExhaustedException(string message, Exception? inner = null) : base(message, inner) { }
+}
+public sealed class CurrencyMismatchException : Exception
+{
+    public CurrencyMismatchException(string message, Exception? inner = null) : base(message, inner) { }
+}
+
+public sealed class AccountNotFoundException : Exception
+{
+    public AccountNotFoundException(string message, Exception? inner = null) : base(message, inner) { }
 }

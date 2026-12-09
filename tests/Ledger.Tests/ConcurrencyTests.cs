@@ -1,6 +1,6 @@
-﻿using Ledger.Api;
+﻿using System.Diagnostics;
+using Ledger.Api;
 using Ledger.Api.Services;
-using System.Diagnostics;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -30,7 +30,8 @@ public class ConcurrencyTests
         {
             try
             {
-                await _transfers.TransferAsync(strategy, source, sink, "USD", 200, Guid.NewGuid().ToString());
+                await _transfers.TransferAsync(
+                    strategy, source, sink, new Money(200, "USD"), Guid.NewGuid().ToString());
                 return true;
             }
             catch (InsufficientFundsException)
@@ -40,7 +41,7 @@ public class ConcurrencyTests
         }).ToList();
 
         var succeeded = (await Task.WhenAll(attempts)).Count(r => r);
-        var finalBalance = await _ledger.GetBalanceMinorAsync(source);
+        var finalBalance = await BalanceOf(source);
 
         _output.WriteLine($"{strategy}: {succeeded}/10 succeeded, final balance {finalBalance}, " +
                           $"retries {_transfers.SerializationRetries}");
@@ -70,8 +71,8 @@ public class ConcurrencyTests
             {
                 try
                 {
-                    await _transfers.TransferAsync(strategy, source, sink, "USD", 1,
-                        Guid.NewGuid().ToString(), token);
+                    await _transfers.TransferAsync(
+                        strategy, source, sink, new Money(1, "USD"), Guid.NewGuid().ToString(), token);
                     Interlocked.Increment(ref succeeded);
                 }
                 catch (SerializationExhaustedException)
@@ -87,8 +88,8 @@ public class ConcurrencyTests
             $"retries {_transfers.SerializationRetries}, gave up {exhausted}");
 
         Assert.Equal(transfers, succeeded + exhausted);
-        Assert.Equal(transfers - succeeded, await _ledger.GetBalanceMinorAsync(source));
-        Assert.Equal((long)succeeded, await _ledger.GetBalanceMinorAsync(sink));
+        Assert.Equal(transfers - succeeded, await BalanceOf(source));
+        Assert.Equal((long)succeeded, await BalanceOf(sink));
     }
 
     private async Task<(Guid Source, Guid Sink)> FundedPairAsync(long amount)
@@ -101,12 +102,14 @@ public class ConcurrencyTests
             Guid.NewGuid().ToString(), "opening balance", DateTimeOffset.UtcNow,
             new[]
             {
-                new NewEntryLine(source,  "USD",  amount),
-                new NewEntryLine(opening, "USD", -amount)
+                new NewEntryLine(source,  new Money( amount, "USD")),
+                new NewEntryLine(opening, new Money(-amount, "USD"))
             });
 
         return (source, sink);
     }
+
+    private async Task<long> BalanceOf(Guid id) => (await _ledger.GetBalanceAsync(id))!.AmountMinor;
 
     private static string Code(string prefix) => $"{prefix}-{Guid.NewGuid():N}";
 }

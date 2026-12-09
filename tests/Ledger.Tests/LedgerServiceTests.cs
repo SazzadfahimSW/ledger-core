@@ -7,75 +7,78 @@ namespace Ledger.Tests;
 [Collection(nameof(PostgresCollection))]
 public class LedgerServiceTests
 {
-    private readonly LedgerService _store;
+    private readonly LedgerService _ledger;
 
-    public LedgerServiceTests(PostgresFixture db) => _store = TestServices.Create(db.ConnectionString).Ledger;
+    public LedgerServiceTests(PostgresFixture db) =>
+        _ledger = TestServices.Create(db.ConnectionString).Ledger;
 
     [Fact]
     public async Task Posting_a_balanced_entry_moves_both_balances()
     {
-        var cash = await _store.CreateAccountAsync(Code("cash"), "Cash", "asset", "USD");
-        var revenue = await _store.CreateAccountAsync(Code("revenue"), "Revenue", "revenue", "USD");
+        var cash = await _ledger.CreateAccountAsync(Code("cash"), "Cash", "asset", "USD");
+        var revenue = await _ledger.CreateAccountAsync(Code("revenue"), "Revenue", "revenue", "USD");
 
-        await _store.PostEntryAsync(Guid.NewGuid().ToString(), "sale", DateTimeOffset.UtcNow, new[]
+        await _ledger.PostEntryAsync(Guid.NewGuid().ToString(), "sale", DateTimeOffset.UtcNow, new[]
         {
-            new NewEntryLine(cash, "USD", 2500),
-            new NewEntryLine(revenue, "USD", -2500)
+            new NewEntryLine(cash,    new Money( 2500, "USD")),
+            new NewEntryLine(revenue, new Money(-2500, "USD"))
         });
 
-        Assert.Equal(2500L, await _store.GetBalanceMinorAsync(cash));
-        Assert.Equal(-2500L, await _store.GetBalanceMinorAsync(revenue));
+        Assert.Equal(2500L, await BalanceOf(cash));
+        Assert.Equal(-2500L, await BalanceOf(revenue));
     }
 
     [Fact]
     public async Task Posting_an_unbalanced_entry_throws()
     {
-        var cash = await _store.CreateAccountAsync(Code("cash"), "Cash", "asset", "USD");
-        var revenue = await _store.CreateAccountAsync(Code("revenue"), "Revenue", "revenue", "USD");
+        var cash = await _ledger.CreateAccountAsync(Code("cash"), "Cash", "asset", "USD");
+        var revenue = await _ledger.CreateAccountAsync(Code("revenue"), "Revenue", "revenue", "USD");
 
         await Assert.ThrowsAsync<UnbalancedEntryException>(() =>
-            _store.PostEntryAsync(Guid.NewGuid().ToString(), "bad", DateTimeOffset.UtcNow, new[]
+            _ledger.PostEntryAsync(Guid.NewGuid().ToString(), "bad", DateTimeOffset.UtcNow, new[]
             {
-                new NewEntryLine(cash, "USD", 2500),
-                new NewEntryLine(revenue, "USD", -2400)
+                new NewEntryLine(cash,    new Money( 2500, "USD")),
+                new NewEntryLine(revenue, new Money(-2400, "USD"))
             }));
     }
 
     [Fact]
     public async Task Reusing_an_idempotency_key_throws_for_now()
     {
-        var cash = await _store.CreateAccountAsync(Code("cash"), "Cash", "asset", "USD");
-        var revenue = await _store.CreateAccountAsync(Code("revenue"), "Revenue", "revenue", "USD");
+        var cash = await _ledger.CreateAccountAsync(Code("cash"), "Cash", "asset", "USD");
+        var revenue = await _ledger.CreateAccountAsync(Code("revenue"), "Revenue", "revenue", "USD");
         var key = Guid.NewGuid().ToString();
 
         var lines = new[]
         {
-            new NewEntryLine(cash, "USD", 100),
-            new NewEntryLine(revenue, "USD", -100)
+            new NewEntryLine(cash,    new Money( 100, "USD")),
+            new NewEntryLine(revenue, new Money(-100, "USD"))
         };
 
-        await _store.PostEntryAsync(key, "first", DateTimeOffset.UtcNow, lines);
+        await _ledger.PostEntryAsync(key, "first", DateTimeOffset.UtcNow, lines);
 
         await Assert.ThrowsAsync<DuplicateEntryException>(() =>
-            _store.PostEntryAsync(key, "second", DateTimeOffset.UtcNow, lines));
+            _ledger.PostEntryAsync(key, "second", DateTimeOffset.UtcNow, lines));
     }
 
     [Fact]
     public async Task Balance_of_an_account_with_no_entries_is_zero()
     {
-        var account = await _store.CreateAccountAsync(Code("empty"), "Empty", "asset", "USD");
-        Assert.Equal(0L, await _store.GetBalanceMinorAsync(account));
+        var account = await _ledger.CreateAccountAsync(Code("empty"), "Empty", "asset", "USD");
+        Assert.Equal(0L, await BalanceOf(account));
     }
 
     [Fact]
     public async Task Reusing_an_account_code_throws()
     {
         var code = Code("cash");
-        await _store.CreateAccountAsync(code, "Cash", "asset", "USD");
+        await _ledger.CreateAccountAsync(code, "Cash", "asset", "USD");
 
         await Assert.ThrowsAsync<DuplicateAccountException>(() =>
-            _store.CreateAccountAsync(code, "Cash again", "asset", "USD"));
+            _ledger.CreateAccountAsync(code, "Cash again", "asset", "USD"));
     }
+
+    private async Task<long> BalanceOf(Guid id) => (await _ledger.GetBalanceAsync(id))!.AmountMinor;
 
     private static string Code(string prefix) => $"{prefix}-{Guid.NewGuid():N}";
 }

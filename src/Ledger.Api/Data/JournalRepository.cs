@@ -21,14 +21,23 @@ public sealed class JournalRepository
         await cmd.ExecuteNonQueryAsync(ct);
     }
 
-    public async Task<long> ReadBalanceAsync(
+    public async Task<Money?> ReadBalanceAsync(
         NpgsqlConnection conn, NpgsqlTransaction? tx, Guid accountId, CancellationToken ct)
     {
         await using var cmd = new NpgsqlCommand(
-            "select coalesce(sum(amount_minor), 0)::bigint from entry_line where account_id = @id",
-            conn, tx);
+            """
+            select coalesce(sum(l.amount_minor), 0)::bigint, a.currency
+            from account a
+            left join entry_line l on l.account_id = a.id
+            where a.id = @id
+            group by a.currency
+            """, conn, tx);
         cmd.Parameters.AddWithValue("id", accountId);
-        return (long)(await cmd.ExecuteScalarAsync(ct))!;
+
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        if (!await reader.ReadAsync(ct)) return null;
+
+        return new Money(reader.GetInt64(0), reader.GetString(1));
     }
 
     public async Task LockAccountAsync(
@@ -67,8 +76,8 @@ public sealed class JournalRepository
                 """, conn, tx);
             cmd.Parameters.AddWithValue("entry", entryId);
             cmd.Parameters.AddWithValue("account", line.AccountId);
-            cmd.Parameters.AddWithValue("currency", line.Currency);
-            cmd.Parameters.AddWithValue("amount", line.AmountMinor);
+            cmd.Parameters.AddWithValue("currency", line.Amount.Currency);
+            cmd.Parameters.AddWithValue("amount", line.Amount.AmountMinor);
             await cmd.ExecuteNonQueryAsync(ct);
         }
     }
