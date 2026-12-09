@@ -1,14 +1,15 @@
 ﻿using Ledger.Api;
+using Ledger.Api.Services;
 using Xunit;
 
 namespace Ledger.Tests;
 
 [Collection(nameof(PostgresCollection))]
-public class LedgerStoreTests
+public class LedgerServiceTests
 {
-    private readonly LedgerStore _store;
+    private readonly LedgerService _store;
 
-    public LedgerStoreTests(PostgresFixture db) => _store = new LedgerStore(db.ConnectionString);
+    public LedgerServiceTests(PostgresFixture db) => _store = TestServices.Create(db.ConnectionString).Ledger;
 
     [Fact]
     public async Task Posting_a_balanced_entry_moves_both_balances()

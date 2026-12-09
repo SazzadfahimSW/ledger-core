@@ -1,5 +1,6 @@
-﻿using System.Diagnostics;
-using Ledger.Api;
+﻿using Ledger.Api;
+using Ledger.Api.Services;
+using System.Diagnostics;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -8,12 +9,13 @@ namespace Ledger.Tests;
 [Collection(nameof(PostgresCollection))]
 public class ConcurrencyTests
 {
-    private readonly LedgerStore _store;
+    private readonly LedgerService _ledger;
+    private readonly TransferService _transfers;
     private readonly ITestOutputHelper _output;
 
     public ConcurrencyTests(PostgresFixture db, ITestOutputHelper output)
     {
-        _store = new LedgerStore(db.ConnectionString);
+        (_ledger, _transfers) = TestServices.Create(db.ConnectionString);
         _output = output;
     }
 
@@ -28,7 +30,7 @@ public class ConcurrencyTests
         {
             try
             {
-                await _store.TransferAsync(strategy, source, sink, "USD", 200, Guid.NewGuid().ToString());
+                await _transfers.TransferAsync(strategy, source, sink, "USD", 200, Guid.NewGuid().ToString());
                 return true;
             }
             catch (InsufficientFundsException)
@@ -38,10 +40,10 @@ public class ConcurrencyTests
         }).ToList();
 
         var succeeded = (await Task.WhenAll(attempts)).Count(r => r);
-        var finalBalance = await _store.GetBalanceMinorAsync(source);
+        var finalBalance = await _ledger.GetBalanceMinorAsync(source);
 
         _output.WriteLine($"{strategy}: {succeeded}/10 succeeded, final balance {finalBalance}, " +
-                          $"retries {_store.SerializationRetries}");
+                          $"retries {_transfers.SerializationRetries}");
 
         Assert.Equal(5, succeeded);
         Assert.Equal(0L, finalBalance);
@@ -68,7 +70,7 @@ public class ConcurrencyTests
             {
                 try
                 {
-                    await _store.TransferAsync(strategy, source, sink, "USD", 1,
+                    await _transfers.TransferAsync(strategy, source, sink, "USD", 1,
                         Guid.NewGuid().ToString(), token);
                     Interlocked.Increment(ref succeeded);
                 }
@@ -82,20 +84,20 @@ public class ConcurrencyTests
         var rate = succeeded * 1000.0 / Math.Max(sw.ElapsedMilliseconds, 1);
         _output.WriteLine(
             $"{strategy}: {succeeded}/{transfers} in {sw.ElapsedMilliseconds} ms ({rate:F0}/s), " +
-            $"retries {_store.SerializationRetries}, gave up {exhausted}");
+            $"retries {_transfers.SerializationRetries}, gave up {exhausted}");
 
         Assert.Equal(transfers, succeeded + exhausted);
-        Assert.Equal(transfers - succeeded, await _store.GetBalanceMinorAsync(source));
-        Assert.Equal((long)succeeded, await _store.GetBalanceMinorAsync(sink));
+        Assert.Equal(transfers - succeeded, await _ledger.GetBalanceMinorAsync(source));
+        Assert.Equal((long)succeeded, await _ledger.GetBalanceMinorAsync(sink));
     }
 
     private async Task<(Guid Source, Guid Sink)> FundedPairAsync(long amount)
     {
-        var source = await _store.CreateAccountAsync(Code("source"), "Source", "asset", "USD");
-        var sink = await _store.CreateAccountAsync(Code("sink"), "Sink", "asset", "USD");
-        var opening = await _store.CreateAccountAsync(Code("opening"), "Opening", "equity", "USD");
+        var source = await _ledger.CreateAccountAsync(Code("source"), "Source", "asset", "USD");
+        var sink = await _ledger.CreateAccountAsync(Code("sink"), "Sink", "asset", "USD");
+        var opening = await _ledger.CreateAccountAsync(Code("opening"), "Opening", "equity", "USD");
 
-        await _store.PostEntryAsync(
+        await _ledger.PostEntryAsync(
             Guid.NewGuid().ToString(), "opening balance", DateTimeOffset.UtcNow,
             new[]
             {

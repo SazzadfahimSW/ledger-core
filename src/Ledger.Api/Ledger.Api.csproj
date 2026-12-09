@@ -12,9 +12,7 @@
     <PackageReference Include="Npgsql" Version="11.0.0" />
   </ItemGroup>
 	<ItemGroup>
-		<None Include="..\..\db\migrations\*.sql"
-			  Link="db\migrations\%(Filename)%(Extension)"
-			  CopyToOutputDirectory="PreserveNewest" />
+		<None Include="..\..\db\migrations\*.sql" Link="db\migrations\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
 	</ItemGroup>
 
 </Project>

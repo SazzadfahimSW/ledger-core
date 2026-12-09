@@ -1,12 +1,17 @@
 using DbUp;
 using Ledger.Api;
+using Ledger.Api.Data;
+using Ledger.Api.Services;
 
-    var builder = WebApplication.CreateBuilder(args);
+var builder = WebApplication.CreateBuilder(args);
 
     var connectionString = builder.Configuration.GetConnectionString("Ledger")
         ?? throw new InvalidOperationException("ConnectionStrings:Ledger is not configured");
 
-    builder.Services.AddSingleton(new LedgerStore(connectionString));
+    builder.Services.AddSingleton(new LedgerDb(connectionString));
+    builder.Services.AddSingleton<JournalRepository>();
+    builder.Services.AddSingleton<LedgerService>();
+    builder.Services.AddSingleton<TransferService>();
     builder.Services.AddProblemDetails();
     builder.Services.AddExceptionHandler<LedgerExceptionHandler>();
 
@@ -28,13 +33,13 @@ using Ledger.Api;
         if (!result.Successful) throw result.Error;
     }
 
-    app.MapPost("/accounts", async (CreateAccountRequest req, LedgerStore store, CancellationToken ct) =>
+    app.MapPost("/accounts", async (CreateAccountRequest req, LedgerService store, CancellationToken ct) =>
     {
         var id = await store.CreateAccountAsync(req.Code, req.Name, req.Kind, req.Currency, ct);
         return Results.Created($"/accounts/{id}", new { id });
     });
 
-    app.MapPost("/entries", async (PostEntryRequest req, LedgerStore store, CancellationToken ct) =>
+    app.MapPost("/entries", async (PostEntryRequest req, LedgerService store, CancellationToken ct) =>
     {
         var lines = req.Lines
             .Select(l => new NewEntryLine(l.AccountId, l.Currency, l.AmountMinor))
@@ -50,7 +55,7 @@ using Ledger.Api;
         return Results.Created($"/entries/{id}", new { id });
     });
 
-    app.MapGet("/accounts/{id:guid}/balance", async (Guid id, LedgerStore store, CancellationToken ct) =>
+    app.MapGet("/accounts/{id:guid}/balance", async (Guid id, LedgerService store, CancellationToken ct) =>
         Results.Ok(new { accountId = id, balanceMinor = await store.GetBalanceMinorAsync(id, ct) }));
 
     app.Run();

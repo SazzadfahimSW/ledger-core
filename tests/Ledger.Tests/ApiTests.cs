@@ -116,6 +116,23 @@ public class ApiTests : IDisposable
                 new { accountId = revenue, currency = "USD", amountMinor = credit }
             }
         });
+    [Fact]
+    public async Task Creating_an_account_with_an_unknown_kind_returns_400()
+    {
+        var response = await _client.PostAsJsonAsync("/accounts",
+            new { code = Code("x"), name = "X", kind = "banana", currency = "USD" });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Creating_an_account_with_a_bad_currency_returns_400()
+    {
+        var response = await _client.PostAsJsonAsync("/accounts",
+            new { code = Code("x"), name = "X", kind = "asset", currency = "usd" });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
 
     private sealed record IdResponse(Guid Id);
     private sealed record BalanceResponse(Guid AccountId, long BalanceMinor);
