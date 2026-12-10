@@ -168,4 +168,26 @@ public sealed class JournalRepository
 
         return (reader.GetGuid(0), reader.IsDBNull(1) ? null : reader.GetString(1));
     }
+
+    public async Task<IReadOnlyList<BalanceDrift>> FindDriftAsync(
+        NpgsqlConnection conn, CancellationToken ct)
+    {
+        await using var cmd = new NpgsqlCommand(
+            """
+            select a.id, b.balance_minor, coalesce(sum(l.amount_minor), 0)::bigint
+            from account a
+            join account_balance b on b.account_id = a.id
+            left join entry_line l on l.account_id = a.id
+            group by a.id, b.balance_minor
+            having b.balance_minor <> coalesce(sum(l.amount_minor), 0)
+            """, conn);
+
+        var drift = new List<BalanceDrift>();
+
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+            drift.Add(new BalanceDrift(reader.GetGuid(0), reader.GetInt64(1), reader.GetInt64(2)));
+
+        return drift;
+    }
 }
