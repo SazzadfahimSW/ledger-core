@@ -54,7 +54,8 @@ public sealed class LedgerService
     public async Task<Money?> GetBalanceAsync(Guid accountId, CancellationToken ct = default)
     {
         await using var conn = await _db.OpenAsync(ct);
-        return await _journal.ReadBalanceAsync(conn, null, accountId, ct);
+        var stored = await _journal.ReadStoredBalanceAsync(conn, null, accountId, ct);
+        return stored?.Balance;
     }
 
     public async Task<Guid> PostEntryAsync(

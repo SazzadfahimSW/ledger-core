@@ -1,14 +1,18 @@
 ﻿namespace Ledger.Api;
 
+public sealed record NewEntryLine(Guid AccountId, Money Amount);
+
+public sealed record BalanceDrift(Guid AccountId, long StoredMinor, long ComputedMinor);
+
+public sealed record StoredBalance(Money Balance, long Version);
+
 public enum TransferStrategy
 {
     Naive,
     RowLock,
-    Serializable
+    Serializable,
+    OptimisticBalance
 }
-public sealed record NewEntryLine(Guid AccountId, Money Amount);
-
-public sealed record BalanceDrift(Guid AccountId, long StoredMinor, long ComputedMinor);
 
 public sealed class UnbalancedEntryException : Exception
 {
@@ -32,6 +36,12 @@ public sealed class SerializationExhaustedException : Exception
 {
     public SerializationExhaustedException(string message, Exception? inner = null) : base(message, inner) { }
 }
+
+public sealed class OptimisticConflictException : Exception
+{
+    public OptimisticConflictException(string message, Exception? inner = null) : base(message, inner) { }
+}
+
 public sealed class CurrencyMismatchException : Exception
 {
     public CurrencyMismatchException(string message, Exception? inner = null) : base(message, inner) { }

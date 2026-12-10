@@ -34,7 +34,42 @@ public sealed class JournalRepository
         await cmd.ExecuteNonQueryAsync(ct);
     }
 
-    public async Task<Money?> ReadBalanceAsync(
+    public async Task<StoredBalance?> ReadStoredBalanceAsync(
+        NpgsqlConnection conn, NpgsqlTransaction? tx, Guid accountId, CancellationToken ct)
+    {
+        await using var cmd = new NpgsqlCommand(
+            """
+            select balance_minor, currency, version
+            from account_balance
+            where account_id = @id
+            """, conn, tx);
+        cmd.Parameters.AddWithValue("id", accountId);
+
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        if (!await reader.ReadAsync(ct)) return null;
+
+        return new StoredBalance(
+            new Money(reader.GetInt64(0), reader.GetString(1)),
+            reader.GetInt64(2));
+    }
+
+    public async Task<bool> TryClaimBalanceAsync(
+        NpgsqlConnection conn, NpgsqlTransaction tx, Guid accountId, long expectedVersion,
+        CancellationToken ct)
+    {
+        await using var cmd = new NpgsqlCommand(
+            """
+            update account_balance
+               set version = version + 1
+             where account_id = @id and version = @version
+            """, conn, tx);
+        cmd.Parameters.AddWithValue("id", accountId);
+        cmd.Parameters.AddWithValue("version", expectedVersion);
+
+        return await cmd.ExecuteNonQueryAsync(ct) == 1;
+    }
+
+    public async Task<Money?> ComputeBalanceAsync(
         NpgsqlConnection conn, NpgsqlTransaction? tx, Guid accountId, CancellationToken ct)
     {
         await using var cmd = new NpgsqlCommand(
