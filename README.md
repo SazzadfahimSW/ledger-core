@@ -1,6 +1,5 @@
 
-[![CI](https://github.com/OWNER/ledger-core/actions/workflows/ci.yml/badge.svg)](https://github.com/OWNER/ledger-core/actions/workflows/ci.yml)
-
+[![CI](https://github.com/SazzadfahimSW/ledger-core/actions/workflows/ci.yml/badge.svg)](https://github.com/SazzadfahimSW/ledger-core/actions/workflows/ci.yml)
 # ledger-core
 
 A double-entry ledger service in ASP.NET Core and PostgreSQL. Correctness under concurrency and

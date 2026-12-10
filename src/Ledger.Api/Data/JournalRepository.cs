@@ -104,17 +104,20 @@ public sealed class JournalRepository
     {
         await using (var cmd = new NpgsqlCommand(
             """
-            insert into journal_entry (id, idempotency_key, description, occurred_at)
-            values (@id, @key, @description, @occurredAt)
+            insert into journal_entry (id, idempotency_key, description, occurred_at, request_fingerprint)
+            values (@id, @key, @description, @occurredAt, @fingerprint)
             """, conn, tx))
         {
             cmd.Parameters.AddWithValue("id", entryId);
             cmd.Parameters.AddWithValue("key", idempotencyKey);
             cmd.Parameters.AddWithValue("description", description);
             cmd.Parameters.AddWithValue("occurredAt", occurredAt.UtcDateTime);
+            cmd.Parameters.AddWithValue("fingerprint", IdempotencyFingerprint.Of(description, lines));
             await cmd.ExecuteNonQueryAsync(ct);
         }
 
+        // Ordered by account id so two concurrent entries touching the same pair of accounts
+        // always take their row locks in the same order, and cannot deadlock.
         foreach (var line in lines.OrderBy(l => l.AccountId))
         {
             await using (var cmd = new NpgsqlCommand(
@@ -149,25 +152,20 @@ public sealed class JournalRepository
         }
     }
 
-    public async Task<IReadOnlyList<BalanceDrift>> FindDriftAsync(
-        NpgsqlConnection conn, CancellationToken ct)
+    public async Task<(Guid Id, string? Fingerprint)?> FindEntryByKeyAsync(
+        NpgsqlConnection conn, string idempotencyKey, CancellationToken ct)
     {
         await using var cmd = new NpgsqlCommand(
             """
-            select a.id, b.balance_minor, coalesce(sum(l.amount_minor), 0)::bigint
-            from account a
-            join account_balance b on b.account_id = a.id
-            left join entry_line l on l.account_id = a.id
-            group by a.id, b.balance_minor
-            having b.balance_minor <> coalesce(sum(l.amount_minor), 0)
+            select id, request_fingerprint
+            from journal_entry
+            where idempotency_key = @key
             """, conn);
-
-        var drift = new List<BalanceDrift>();
+        cmd.Parameters.AddWithValue("key", idempotencyKey);
 
         await using var reader = await cmd.ExecuteReaderAsync(ct);
-        while (await reader.ReadAsync(ct))
-            drift.Add(new BalanceDrift(reader.GetGuid(0), reader.GetInt64(1), reader.GetInt64(2)));
+        if (!await reader.ReadAsync(ct)) return null;
 
-        return drift;
+        return (reader.GetGuid(0), reader.IsDBNull(1) ? null : reader.GetString(1));
     }
 }
