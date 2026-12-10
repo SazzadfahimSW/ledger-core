@@ -16,5 +16,18 @@ services:
       timeout: 3s
       retries: 10
 
+  api:
+    profiles: ["full"]
+    build: .
+    container_name: ledger-api
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ConnectionStrings__Ledger: "Host=postgres;Port=5432;Database=ledger;Username=ledger;Password=ledger"
+    ports:
+      - "8080:8080"
+
 volumes:
   ledger-pgdata:

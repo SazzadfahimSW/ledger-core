@@ -1,4 +1,5 @@
 ﻿using Ledger.Api.Data;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 
 namespace Ledger.Api.Services;
@@ -10,11 +11,13 @@ public sealed class LedgerService
 
     private readonly LedgerDb _db;
     private readonly JournalRepository _journal;
+    private readonly ILogger<LedgerService> _logger;
 
-    public LedgerService(LedgerDb db, JournalRepository journal)
+    public LedgerService(LedgerDb db, JournalRepository journal, ILogger<LedgerService> logger)
     {
         _db = db;
         _journal = journal;
+        _logger = logger;
     }
 
     public async Task<Guid> CreateAccountAsync(
@@ -39,6 +42,8 @@ public sealed class LedgerService
             await _journal.InsertBalanceRowAsync(conn, tx, id, currency, ct);
 
             await tx.CommitAsync(ct);
+
+            _logger.LogInformation("Created account {AccountId} ({Kind}, {Currency})", id, kind, currency);
             return id;
         }
         catch (PostgresException ex) when (PostgresErrors.IsDuplicateAccountCode(ex))
@@ -76,6 +81,7 @@ public sealed class LedgerService
                 conn, tx, entryId, idempotencyKey, description, occurredAt, lines, ct);
             await tx.CommitAsync(ct);
 
+            _logger.LogInformation("Posted entry {EntryId} with {LineCount} lines", entryId, lines.Count);
             return new EntryResult(entryId, Replayed: false);
         }
         catch (PostgresException ex) when (PostgresErrors.IsDuplicateIdempotencyKey(ex))
@@ -101,15 +107,26 @@ public sealed class LedgerService
         var fingerprint = IdempotencyFingerprint.Of(description, lines);
 
         if (existing.Fingerprint is not null && existing.Fingerprint != fingerprint)
+        {
+            _logger.LogWarning(
+                "Idempotency key reused for a different request; original entry {EntryId}", existing.Id);
+
             throw new IdempotencyKeyReusedException(
                 $"idempotency key '{idempotencyKey}' was already used for a different entry");
+        }
 
+        _logger.LogInformation("Replayed entry {EntryId}; no new entry written", existing.Id);
         return new EntryResult(existing.Id, Replayed: true);
     }
 
     public async Task<IReadOnlyList<BalanceDrift>> ReconcileAsync(CancellationToken ct = default)
     {
         await using var conn = await _db.OpenAsync(ct);
-        return await _journal.FindDriftAsync(conn, ct);
+        var drift = await _journal.FindDriftAsync(conn, ct);
+
+        if (drift.Count > 0)
+            _logger.LogError("Reconciliation found {DriftCount} accounts out of balance", drift.Count);
+
+        return drift;
     }
 }

@@ -6,24 +6,24 @@
 POST {{host}}/accounts
 Content-Type: application/json
 
-{ "code": "cash-002", "name": "Cash", "kind": "asset", "currency": "USD" }
+{ "code": "cash-003", "name": "Cash", "kind": "asset", "currency": "USD" }
 
 ### create revenue account
 POST {{host}}/accounts
 Content-Type: application/json
 
-{ "code": "revenue-002", "name": "Revenue", "kind": "revenue", "currency": "USD" }
+{ "code": "revenue-003", "name": "Revenue", "kind": "revenue", "currency": "USD" }
 
 ### balanced entry
 POST {{host}}/entries
 Content-Type: application/json
 
 {
-  "idempotencyKey": "demo-1",
+  "idempotencyKey": "demo-2",
   "description": "first sale",
   "lines": [
-    { "accountId": "e8dff9b4-59e4-44b6-8045-765007d994d9",    "currency": "USD", "amountMinor":  2500 },
-    { "accountId": "0ff3fa0c-500a-47a9-9150-f7c4868af52b", "currency": "USD", "amountMinor": -2500 }
+    { "accountId": "b7c5e8ef-d7ae-490d-b07c-d1a31c5a7ee1",    "currency": "USD", "amountMinor":  2500 },
+    { "accountId": "1df5fd65-23fe-41ea-b372-6d0870109945", "currency": "USD", "amountMinor": -2500 }
   ]
 }
 
@@ -32,7 +32,7 @@ POST {{host}}/entries
 Content-Type: application/json
 
 {
-  "idempotencyKey": "demo-1",
+  "idempotencyKey": "demo-3",
   "description": "retry",
   "lines": [
     { "accountId": "e8dff9b4-59e4-44b6-8045-765007d994d9",    "currency": "USD", "amountMinor":  2500 },
@@ -45,7 +45,7 @@ POST {{host}}/entries
 Content-Type: application/json
 
 {
-  "idempotencyKey": "demo-2",
+  "idempotencyKey": "demo-4",
   "description": "wrong",
   "lines": [
     { "accountId": "e8dff9b4-59e4-44b6-8045-765007d994d9",    "currency": "USD", "amountMinor":  2500 },

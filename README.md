@@ -104,13 +104,17 @@ easy to get wrong.
 ## Running it
 
 ```bash
-docker compose up -d     # PostgreSQL
-dotnet test              # integration tests against a real Postgres via Testcontainers
+docker compose up -d                              # Postgres only; run the API from your IDE
+dotnet test                                       # integration tests against real Postgres
 dotnet run --project src/Ledger.Api
+
+docker compose --profile full up -d --build       # or the whole stack in containers
+curl http://localhost:8080/health
 ```
 
 Migrations are plain SQL in `db/migrations`, applied by DbUp in filename order — at startup in
-Development, and by the test fixture before each run.
+Development, and by the test fixture before each run. `/health` checks the database, not just
+the process; the service is useless without it.
 
 ## Endpoints
 
@@ -121,6 +125,10 @@ Development, and by the test fixture before each run.
 | `GET /accounts/{id}/balance` | maintained balance, 404 if the account is unknown |
 | `GET /reconciliation` | every account whose stored balance disagrees with its journal |
 
+## Decisions
+
+Non-obvious choices are recorded in [docs/decisions.md](docs/decisions.md) — money
+representation, where the invariants live, concurrency strategy, idempotency semantics.
 ## Known gaps
 
 - A retried idempotency key returns 409 rather than replaying the original response. Correct

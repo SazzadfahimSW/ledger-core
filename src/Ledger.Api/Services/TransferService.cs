@@ -1,5 +1,6 @@
 ﻿using System.Data;
 using Ledger.Api.Data;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 
 namespace Ledger.Api.Services;
@@ -8,13 +9,15 @@ public sealed class TransferService
 {
     private readonly LedgerDb _db;
     private readonly JournalRepository _journal;
+    private readonly ILogger<TransferService> _logger;
     private long _serializationRetries;
     private long _versionConflicts;
 
-    public TransferService(LedgerDb db, JournalRepository journal)
+    public TransferService(LedgerDb db, JournalRepository journal, ILogger<TransferService> logger)
     {
         _db = db;
         _journal = journal;
+        _logger = logger;
     }
 
     public long SerializationRetries => Interlocked.Read(ref _serializationRetries);
@@ -133,10 +136,18 @@ public sealed class TransferService
             catch (PostgresException ex) when (PostgresErrors.IsSerializationFailure(ex))
             {
                 if (attempt >= maxAttempts)
+                {
+                    _logger.LogWarning(
+                        "Gave up on account {AccountId} after {Attempts} serialization failures",
+                        from, attempt);
+
                     throw new SerializationExhaustedException(
                         $"gave up after {attempt} serialization failures", ex);
+                }
 
                 Interlocked.Increment(ref _serializationRetries);
+                _logger.LogDebug("Serialization retry {Attempt} on account {AccountId}", attempt, from);
+
                 await BackoffAsync(attempt, ct);
             }
         }
@@ -167,10 +178,18 @@ public sealed class TransferService
                     await tx.RollbackAsync(ct);
 
                     if (attempt >= maxAttempts)
+                    {
+                        _logger.LogWarning(
+                            "Gave up on account {AccountId} after {Attempts} version conflicts",
+                            from, attempt);
+
                         throw new OptimisticConflictException(
                             $"gave up after {attempt} version conflicts");
+                    }
 
                     Interlocked.Increment(ref _versionConflicts);
+                    _logger.LogDebug("Version conflict {Attempt} on account {AccountId}", attempt, from);
+
                     await BackoffAsync(attempt, ct);
                     continue;
                 }
@@ -211,10 +230,15 @@ public sealed class TransferService
             throw new ArgumentException("transfer amount must be positive", nameof(amount));
     }
 
-    private static void EnsureSufficient(Guid account, Money balance, Money amount)
+    private void EnsureSufficient(Guid account, Money balance, Money amount)
     {
-        if (balance < amount)
-            throw new InsufficientFundsException(
-                $"account {account} holds {balance} but {amount} was requested");
+        if (balance >= amount) return;
+
+        _logger.LogInformation(
+            "Rejected transfer from {AccountId}: holds {Balance}, requested {Requested}",
+            account, balance, amount);
+
+        throw new InsufficientFundsException(
+            $"account {account} holds {balance} but {amount} was requested");
     }
 }
