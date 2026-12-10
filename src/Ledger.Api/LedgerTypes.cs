@@ -2,6 +2,8 @@
 
 public sealed record NewEntryLine(Guid AccountId, Money Amount);
 
+public sealed record EntryResult(Guid Id, bool Replayed);
+
 public sealed record BalanceDrift(Guid AccountId, long StoredMinor, long ComputedMinor);
 
 public sealed record StoredBalance(Money Balance, long Version);
@@ -24,14 +26,21 @@ public sealed class DuplicateEntryException : Exception
     public DuplicateEntryException(string message, Exception? inner = null) : base(message, inner) { }
 }
 
+public sealed class IdempotencyKeyReusedException : Exception
+{
+    public IdempotencyKeyReusedException(string message, Exception? inner = null) : base(message, inner) { }
+}
+
 public sealed class DuplicateAccountException : Exception
 {
     public DuplicateAccountException(string message, Exception? inner = null) : base(message, inner) { }
 }
+
 public sealed class InsufficientFundsException : Exception
 {
     public InsufficientFundsException(string message, Exception? inner = null) : base(message, inner) { }
 }
+
 public sealed class SerializationExhaustedException : Exception
 {
     public SerializationExhaustedException(string message, Exception? inner = null) : base(message, inner) { }

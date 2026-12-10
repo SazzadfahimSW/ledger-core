@@ -45,10 +45,12 @@ app.MapPost("/entries", async (PostEntryRequest req, LedgerService store, Cancel
         .Select(l => new NewEntryLine(l.AccountId, new Money(l.AmountMinor, l.Currency)))
         .ToList();
 
-    var id = await store.PostEntryAsync(
+    var result = await store.PostEntryAsync(
         req.IdempotencyKey, req.Description, req.OccurredAt ?? DateTimeOffset.UtcNow, lines, ct);
 
-    return Results.Created($"/entries/{id}", new { id });
+    return result.Replayed
+        ? Results.Ok(new { id = result.Id, replayed = true })
+        : Results.Created($"/entries/{result.Id}", new { id = result.Id, replayed = false });
 });
 
 app.MapGet("/accounts/{id:guid}/balance", async (Guid id, LedgerService store, CancellationToken ct) =>

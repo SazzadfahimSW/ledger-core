@@ -58,7 +58,7 @@ public sealed class LedgerService
         return stored?.Balance;
     }
 
-    public async Task<Guid> PostEntryAsync(
+    public async Task<EntryResult> PostEntryAsync(
         string idempotencyKey, string description, DateTimeOffset occurredAt,
         IReadOnlyCollection<NewEntryLine> lines, CancellationToken ct = default)
     {
@@ -67,25 +67,44 @@ public sealed class LedgerService
 
         var entryId = Guid.NewGuid();
 
-        await using var conn = await _db.OpenAsync(ct);
-        await using var tx = await conn.BeginTransactionAsync(ct);
-
         try
         {
+            await using var conn = await _db.OpenAsync(ct);
+            await using var tx = await conn.BeginTransactionAsync(ct);
+
             await _journal.InsertEntryAsync(
                 conn, tx, entryId, idempotencyKey, description, occurredAt, lines, ct);
             await tx.CommitAsync(ct);
-            return entryId;
+
+            return new EntryResult(entryId, Replayed: false);
         }
         catch (PostgresException ex) when (PostgresErrors.IsDuplicateIdempotencyKey(ex))
         {
-            throw new DuplicateEntryException(
-                $"an entry with idempotency key '{idempotencyKey}' already exists", ex);
+            return await ReplayAsync(idempotencyKey, description, lines, ct);
         }
         catch (PostgresException ex) when (PostgresErrors.IsUnbalancedEntry(ex))
         {
             throw new UnbalancedEntryException(ex.MessageText, ex);
         }
+    }
+
+    private async Task<EntryResult> ReplayAsync(
+        string idempotencyKey, string description,
+        IReadOnlyCollection<NewEntryLine> lines, CancellationToken ct)
+    {
+        await using var conn = await _db.OpenAsync(ct);
+
+        var existing = await _journal.FindEntryByKeyAsync(conn, idempotencyKey, ct)
+            ?? throw new InvalidOperationException(
+                $"idempotency key '{idempotencyKey}' conflicted but no entry was found");
+
+        var fingerprint = IdempotencyFingerprint.Of(description, lines);
+
+        if (existing.Fingerprint is not null && existing.Fingerprint != fingerprint)
+            throw new IdempotencyKeyReusedException(
+                $"idempotency key '{idempotencyKey}' was already used for a different entry");
+
+        return new EntryResult(existing.Id, Replayed: true);
     }
 
     public async Task<IReadOnlyList<BalanceDrift>> ReconcileAsync(CancellationToken ct = default)

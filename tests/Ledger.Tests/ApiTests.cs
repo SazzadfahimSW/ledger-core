@@ -76,13 +76,36 @@ public class ApiTests : IDisposable
     }
 
     [Fact]
-    public async Task Reusing_an_idempotency_key_returns_409()
+    public async Task Retrying_with_the_same_idempotency_key_replays_the_original()
+    {
+        var (cash, revenue) = await CreatePairAsync();
+        var key = Guid.NewGuid().ToString();
+
+        var first = await PostEntryAsync(key, cash, revenue, 2500, -2500);
+        var second = await PostEntryAsync(key, cash, revenue, 2500, -2500);
+
+        Assert.Equal(HttpStatusCode.Created, first.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+
+        var firstBody = await first.Content.ReadFromJsonAsync<EntryResponse>();
+        var secondBody = await second.Content.ReadFromJsonAsync<EntryResponse>();
+
+        Assert.Equal(firstBody!.Id, secondBody!.Id);
+        Assert.True(secondBody.Replayed);
+
+        // the retry must not have moved the money a second time
+        var balance = await _client.GetFromJsonAsync<BalanceResponse>($"/accounts/{cash}/balance");
+        Assert.Equal(2500L, balance!.BalanceMinor);
+    }
+
+    [Fact]
+    public async Task Reusing_a_key_for_a_different_entry_returns_409()
     {
         var (cash, revenue) = await CreatePairAsync();
         var key = Guid.NewGuid().ToString();
 
         await PostEntryAsync(key, cash, revenue, 2500, -2500);
-        var response = await PostEntryAsync(key, cash, revenue, 2500, -2500);
+        var response = await PostEntryAsync(key, cash, revenue, 999, -999);
 
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
     }
@@ -104,8 +127,6 @@ public class ApiTests : IDisposable
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
-
-    // ---- helpers
 
     private static string Code(string prefix) => $"{prefix}-{Guid.NewGuid():N}";
 
@@ -136,5 +157,6 @@ public class ApiTests : IDisposable
         });
 
     private sealed record IdResponse(Guid Id);
+    private sealed record EntryResponse(Guid Id, bool Replayed);
     private sealed record BalanceResponse(Guid AccountId, long BalanceMinor, string Currency);
 }

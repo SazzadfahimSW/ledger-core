@@ -43,7 +43,7 @@ public class LedgerServiceTests
     }
 
     [Fact]
-    public async Task Reusing_an_idempotency_key_throws_for_now()
+    public async Task Retrying_with_the_same_key_replays_the_original_entry()
     {
         var cash = await _ledger.CreateAccountAsync(Code("cash"), "Cash", "asset", "USD");
         var revenue = await _ledger.CreateAccountAsync(Code("revenue"), "Revenue", "revenue", "USD");
@@ -55,10 +55,34 @@ public class LedgerServiceTests
             new NewEntryLine(revenue, new Money(-100, "USD"))
         };
 
-        await _ledger.PostEntryAsync(key, "first", DateTimeOffset.UtcNow, lines);
+        var first = await _ledger.PostEntryAsync(key, "sale", DateTimeOffset.UtcNow, lines);
+        var second = await _ledger.PostEntryAsync(key, "sale", DateTimeOffset.UtcNow, lines);
 
-        await Assert.ThrowsAsync<DuplicateEntryException>(() =>
-            _ledger.PostEntryAsync(key, "second", DateTimeOffset.UtcNow, lines));
+        Assert.False(first.Replayed);
+        Assert.True(second.Replayed);
+        Assert.Equal(first.Id, second.Id);
+        Assert.Equal(100L, await BalanceOf(cash));
+    }
+
+    [Fact]
+    public async Task Reusing_a_key_for_a_different_entry_throws()
+    {
+        var cash = await _ledger.CreateAccountAsync(Code("cash"), "Cash", "asset", "USD");
+        var revenue = await _ledger.CreateAccountAsync(Code("revenue"), "Revenue", "revenue", "USD");
+        var key = Guid.NewGuid().ToString();
+
+        await _ledger.PostEntryAsync(key, "sale", DateTimeOffset.UtcNow, new[]
+        {
+            new NewEntryLine(cash,    new Money( 100, "USD")),
+            new NewEntryLine(revenue, new Money(-100, "USD"))
+        });
+
+        await Assert.ThrowsAsync<IdempotencyKeyReusedException>(() =>
+            _ledger.PostEntryAsync(key, "sale", DateTimeOffset.UtcNow, new[]
+            {
+                new NewEntryLine(cash,    new Money( 999, "USD")),
+                new NewEntryLine(revenue, new Money(-999, "USD"))
+            }));
     }
 
     [Fact]

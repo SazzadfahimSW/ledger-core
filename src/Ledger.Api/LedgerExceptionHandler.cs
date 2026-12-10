@@ -11,6 +11,7 @@ public sealed class LedgerExceptionHandler : IExceptionHandler
         {
             UnbalancedEntryException => (StatusCodes.Status422UnprocessableEntity, "Entry is not balanced"),
             InsufficientFundsException => (StatusCodes.Status422UnprocessableEntity, "Insufficient funds"),
+            IdempotencyKeyReusedException => (StatusCodes.Status409Conflict, "Idempotency key reused for different work"),
             DuplicateEntryException => (StatusCodes.Status409Conflict, "Idempotency key already used"),
             DuplicateAccountException => (StatusCodes.Status409Conflict, "Account code already exists"),
             AccountNotFoundException => (StatusCodes.Status404NotFound, "Account not found"),
