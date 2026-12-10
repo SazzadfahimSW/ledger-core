@@ -22,6 +22,7 @@ public class ConcurrencyTests
     [Theory]
     [InlineData(TransferStrategy.RowLock)]
     [InlineData(TransferStrategy.Serializable)]
+    [InlineData(TransferStrategy.OptimisticBalance)]
     public async Task Concurrent_transfers_do_not_overdraw_the_source(TransferStrategy strategy)
     {
         var (source, sink) = await FundedPairAsync(1000);
@@ -43,8 +44,10 @@ public class ConcurrencyTests
         var succeeded = (await Task.WhenAll(attempts)).Count(r => r);
         var finalBalance = await BalanceOf(source);
 
-        _output.WriteLine($"{strategy}: {succeeded}/10 succeeded, final balance {finalBalance}, " +
-                          $"retries {_transfers.SerializationRetries}");
+        _output.WriteLine(
+            $"{strategy}: {succeeded}/10 succeeded, final balance {finalBalance}, " +
+            $"serialization retries {_transfers.SerializationRetries}, " +
+            $"version conflicts {_transfers.VersionConflicts}");
 
         Assert.Equal(5, succeeded);
         Assert.Equal(0L, finalBalance);
@@ -53,6 +56,7 @@ public class ConcurrencyTests
     [Theory]
     [InlineData(TransferStrategy.RowLock)]
     [InlineData(TransferStrategy.Serializable)]
+    [InlineData(TransferStrategy.OptimisticBalance)]
     public async Task Throughput_under_contention(TransferStrategy strategy)
     {
         const int transfers = 200;
@@ -79,17 +83,25 @@ public class ConcurrencyTests
                 {
                     Interlocked.Increment(ref exhausted);
                 }
+                catch (OptimisticConflictException)
+                {
+                    Interlocked.Increment(ref exhausted);
+                }
             });
         sw.Stop();
 
         var rate = succeeded * 1000.0 / Math.Max(sw.ElapsedMilliseconds, 1);
         _output.WriteLine(
             $"{strategy}: {succeeded}/{transfers} in {sw.ElapsedMilliseconds} ms ({rate:F0}/s), " +
-            $"retries {_transfers.SerializationRetries}, gave up {exhausted}");
+            $"serialization retries {_transfers.SerializationRetries}, " +
+            $"version conflicts {_transfers.VersionConflicts}, gave up {exhausted}");
 
         Assert.Equal(transfers, succeeded + exhausted);
         Assert.Equal(transfers - succeeded, await BalanceOf(source));
         Assert.Equal((long)succeeded, await BalanceOf(sink));
+
+        var drift = await _ledger.ReconcileAsync();
+        Assert.DoesNotContain(drift, d => d.AccountId == source || d.AccountId == sink);
     }
 
     private async Task<(Guid Source, Guid Sink)> FundedPairAsync(long amount)
