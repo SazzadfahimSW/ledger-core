@@ -1,5 +1,6 @@
 ﻿using Ledger.Api.Data;
 using Ledger.Api.Services;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Ledger.Tests;
 
@@ -9,6 +10,9 @@ internal static class TestServices
     {
         var db = new LedgerDb(connectionString);
         var journal = new JournalRepository();
-        return (new LedgerService(db, journal), new TransferService(db, journal));
+
+        return (
+            new LedgerService(db, journal, NullLogger<LedgerService>.Instance),
+            new TransferService(db, journal, NullLogger<TransferService>.Instance));
     }
 }

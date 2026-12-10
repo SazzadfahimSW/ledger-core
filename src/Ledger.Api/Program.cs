@@ -2,8 +2,21 @@ using DbUp;
 using Ledger.Api;
 using Ledger.Api.Data;
 using Ledger.Api.Services;
+using Serilog;
+using Serilog.Context;
+using Serilog.Events;
+
+Log.Logger = new LoggerConfiguration()
+    .MinimumLevel.Information()
+    .MinimumLevel.Override("Microsoft.AspNetCore", LogEventLevel.Warning)
+    .Enrich.FromLogContext()
+    .WriteTo.Console(outputTemplate:
+        "[{Timestamp:HH:mm:ss} {Level:u3}] {TraceId} {Message:lj}{NewLine}{Exception}")
+    .CreateLogger();
 
 var builder = WebApplication.CreateBuilder(args);
+
+builder.Host.UseSerilog();
 
 var connectionString = builder.Configuration.GetConnectionString("Ledger")
     ?? throw new InvalidOperationException("ConnectionStrings:Ledger is not configured");
@@ -14,10 +27,18 @@ builder.Services.AddSingleton<LedgerService>();
 builder.Services.AddSingleton<TransferService>();
 builder.Services.AddProblemDetails();
 builder.Services.AddExceptionHandler<LedgerExceptionHandler>();
+builder.Services.AddHealthChecks().AddCheck<DatabaseHealthCheck>("database");
 
 var app = builder.Build();
 
 app.UseExceptionHandler();
+app.UseSerilogRequestLogging();
+
+app.Use(async (context, next) =>
+{
+    using (LogContext.PushProperty("TraceId", context.TraceIdentifier))
+        await next();
+});
 
 if (app.Environment.IsDevelopment())
 {
@@ -32,6 +53,8 @@ if (app.Environment.IsDevelopment())
     var result = upgrader.PerformUpgrade();
     if (!result.Successful) throw result.Error;
 }
+
+app.MapHealthChecks("/health");
 
 app.MapPost("/accounts", async (CreateAccountRequest req, LedgerService store, CancellationToken ct) =>
 {
@@ -69,3 +92,5 @@ app.MapGet("/reconciliation", async (LedgerService store, CancellationToken ct) 
 });
 
 app.Run();
+
+Log.CloseAndFlush();
