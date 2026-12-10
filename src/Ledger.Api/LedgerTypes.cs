@@ -8,6 +8,8 @@ public enum TransferStrategy
 }
 public sealed record NewEntryLine(Guid AccountId, Money Amount);
 
+public sealed record BalanceDrift(Guid AccountId, long StoredMinor, long ComputedMinor);
+
 public sealed class UnbalancedEntryException : Exception
 {
     public UnbalancedEntryException(string message, Exception? inner = null) : base(message, inner) { }

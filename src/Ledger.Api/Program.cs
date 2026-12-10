@@ -5,39 +5,39 @@ using Ledger.Api.Services;
 
 var builder = WebApplication.CreateBuilder(args);
 
-    var connectionString = builder.Configuration.GetConnectionString("Ledger")
-        ?? throw new InvalidOperationException("ConnectionStrings:Ledger is not configured");
+var connectionString = builder.Configuration.GetConnectionString("Ledger")
+    ?? throw new InvalidOperationException("ConnectionStrings:Ledger is not configured");
 
-    builder.Services.AddSingleton(new LedgerDb(connectionString));
-    builder.Services.AddSingleton<JournalRepository>();
-    builder.Services.AddSingleton<LedgerService>();
-    builder.Services.AddSingleton<TransferService>();
-    builder.Services.AddProblemDetails();
-    builder.Services.AddExceptionHandler<LedgerExceptionHandler>();
+builder.Services.AddSingleton(new LedgerDb(connectionString));
+builder.Services.AddSingleton<JournalRepository>();
+builder.Services.AddSingleton<LedgerService>();
+builder.Services.AddSingleton<TransferService>();
+builder.Services.AddProblemDetails();
+builder.Services.AddExceptionHandler<LedgerExceptionHandler>();
 
-    var app = builder.Build();
+var app = builder.Build();
 
-    app.UseExceptionHandler();
+app.UseExceptionHandler();
 
-    if (app.Environment.IsDevelopment())
-    {
-        var migrations = Path.Combine(AppContext.BaseDirectory, "db", "migrations");
+if (app.Environment.IsDevelopment())
+{
+    var migrations = Path.Combine(AppContext.BaseDirectory, "db", "migrations");
 
-        var upgrader = DeployChanges.To
-            .PostgresqlDatabase(connectionString)
-            .WithScriptsFromFileSystem(migrations)
-            .LogToConsole()
-            .Build();
+    var upgrader = DeployChanges.To
+        .PostgresqlDatabase(connectionString)
+        .WithScriptsFromFileSystem(migrations)
+        .LogToConsole()
+        .Build();
 
-        var result = upgrader.PerformUpgrade();
-        if (!result.Successful) throw result.Error;
-    }
+    var result = upgrader.PerformUpgrade();
+    if (!result.Successful) throw result.Error;
+}
 
-    app.MapPost("/accounts", async (CreateAccountRequest req, LedgerService store, CancellationToken ct) =>
-    {
-        var id = await store.CreateAccountAsync(req.Code, req.Name, req.Kind, req.Currency, ct);
-        return Results.Created($"/accounts/{id}", new { id });
-    });
+app.MapPost("/accounts", async (CreateAccountRequest req, LedgerService store, CancellationToken ct) =>
+{
+    var id = await store.CreateAccountAsync(req.Code, req.Name, req.Kind, req.Currency, ct);
+    return Results.Created($"/accounts/{id}", new { id });
+});
 
 app.MapPost("/entries", async (PostEntryRequest req, LedgerService store, CancellationToken ct) =>
 {
@@ -60,6 +60,10 @@ app.MapGet("/accounts/{id:guid}/balance", async (Guid id, LedgerService store, C
         : Results.Ok(new { accountId = id, balanceMinor = balance.AmountMinor, currency = balance.Currency });
 });
 
-app.Run();
+app.MapGet("/reconciliation", async (LedgerService store, CancellationToken ct) =>
+{
+    var drift = await store.ReconcileAsync(ct);
+    return Results.Ok(new { balanced = drift.Count == 0, drift });
+});
 
-public partial class Program { }
+app.Run();

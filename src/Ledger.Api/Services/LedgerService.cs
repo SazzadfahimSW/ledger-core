@@ -29,11 +29,16 @@ public sealed class LedgerService
                 "currency must be three uppercase letters, e.g. USD", nameof(currency));
 
         var id = Guid.NewGuid();
+
         await using var conn = await _db.OpenAsync(ct);
+        await using var tx = await conn.BeginTransactionAsync(ct);
 
         try
         {
-            await _journal.InsertAccountAsync(conn, id, code, name, kind, currency, ct);
+            await _journal.InsertAccountAsync(conn, tx, id, code, name, kind, currency, ct);
+            await _journal.InsertBalanceRowAsync(conn, tx, id, currency, ct);
+
+            await tx.CommitAsync(ct);
             return id;
         }
         catch (PostgresException ex) when (PostgresErrors.IsDuplicateAccountCode(ex))
@@ -46,12 +51,12 @@ public sealed class LedgerService
         }
     }
 
-
     public async Task<Money?> GetBalanceAsync(Guid accountId, CancellationToken ct = default)
     {
         await using var conn = await _db.OpenAsync(ct);
         return await _journal.ReadBalanceAsync(conn, null, accountId, ct);
     }
+
     public async Task<Guid> PostEntryAsync(
         string idempotencyKey, string description, DateTimeOffset occurredAt,
         IReadOnlyCollection<NewEntryLine> lines, CancellationToken ct = default)
@@ -80,5 +85,11 @@ public sealed class LedgerService
         {
             throw new UnbalancedEntryException(ex.MessageText, ex);
         }
+    }
+
+    public async Task<IReadOnlyList<BalanceDrift>> ReconcileAsync(CancellationToken ct = default)
+    {
+        await using var conn = await _db.OpenAsync(ct);
+        return await _journal.FindDriftAsync(conn, ct);
     }
 }
