@@ -7,23 +7,28 @@ namespace Ledger.Api.Services;
 
 public sealed class TransferService
 {
+    private const string TransferDescription = "transfer";
+
     private readonly LedgerDb _db;
     private readonly JournalRepository _journal;
+    private readonly IdempotencyReplay _replay;
     private readonly ILogger<TransferService> _logger;
     private long _serializationRetries;
     private long _versionConflicts;
 
-    public TransferService(LedgerDb db, JournalRepository journal, ILogger<TransferService> logger)
+    public TransferService(
+        LedgerDb db, JournalRepository journal, IdempotencyReplay replay, ILogger<TransferService> logger)
     {
         _db = db;
         _journal = journal;
+        _replay = replay;
         _logger = logger;
     }
 
     public long SerializationRetries => Interlocked.Read(ref _serializationRetries);
     public long VersionConflicts => Interlocked.Read(ref _versionConflicts);
 
-    public Task<Guid> TransferAsync(
+    public Task<EntryResult> TransferAsync(
         TransferStrategy strategy, Guid from, Guid to, Money amount,
         string idempotencyKey, CancellationToken ct = default) => strategy switch
         {
@@ -34,7 +39,7 @@ public sealed class TransferService
             _ => throw new ArgumentOutOfRangeException(nameof(strategy))
         };
 
-    public async Task<Guid> NaiveAsync(
+    public async Task<EntryResult> NaiveAsync(
         Guid from, Guid to, Money amount, string idempotencyKey, CancellationToken ct = default)
     {
         GuardAmount(amount);
@@ -50,27 +55,38 @@ public sealed class TransferService
         EnsureSufficient(from, balance, amount);
 
         var entryId = Guid.NewGuid();
-        await using var conn = await _db.OpenAsync(ct);
-        await using var tx = await conn.BeginTransactionAsync(ct);
-
-        await _journal.InsertEntryAsync(conn, tx, entryId, idempotencyKey, "transfer",
-            DateTimeOffset.UtcNow, Legs(from, to, amount), ct);
-
-        await tx.CommitAsync(ct);
-        return entryId;
-    }
-
-    public async Task<Guid> RowLockAsync(
-        Guid from, Guid to, Money amount, string idempotencyKey, CancellationToken ct = default)
-    {
-        GuardAmount(amount);
-        var entryId = Guid.NewGuid();
-
-        await using var conn = await _db.OpenAsync(ct);
-        await using var tx = await conn.BeginTransactionAsync(ct);
+        var legs = Legs(from, to, amount);
 
         try
         {
+            await using var conn = await _db.OpenAsync(ct);
+            await using var tx = await conn.BeginTransactionAsync(ct);
+
+            await _journal.InsertEntryAsync(conn, tx, entryId, idempotencyKey, TransferDescription,
+                DateTimeOffset.UtcNow, legs, ct);
+
+            await tx.CommitAsync(ct);
+            return new EntryResult(entryId, Replayed: false);
+        }
+        catch (PostgresException ex) when (PostgresErrors.IsDuplicateIdempotencyKey(ex))
+        {
+            return await _replay.ResolveAsync(idempotencyKey, TransferDescription, legs, ct);
+        }
+    }
+
+    public async Task<EntryResult> RowLockAsync(
+        Guid from, Guid to, Money amount, string idempotencyKey, CancellationToken ct = default)
+    {
+        GuardAmount(amount);
+
+        var entryId = Guid.NewGuid();
+        var legs = Legs(from, to, amount);
+
+        try
+        {
+            await using var conn = await _db.OpenAsync(ct);
+            await using var tx = await conn.BeginTransactionAsync(ct);
+
             await _journal.LockAccountAsync(conn, tx, from, ct);
 
             var stored = await _journal.ReadStoredBalanceAsync(conn, tx, from, ct)
@@ -78,16 +94,19 @@ public sealed class TransferService
 
             EnsureSufficient(from, stored.Balance, amount);
 
-            await _journal.InsertEntryAsync(conn, tx, entryId, idempotencyKey, "transfer",
-                DateTimeOffset.UtcNow, Legs(from, to, amount), ct);
+            await _journal.InsertEntryAsync(conn, tx, entryId, idempotencyKey, TransferDescription,
+                DateTimeOffset.UtcNow, legs, ct);
 
             await tx.CommitAsync(ct);
-            return entryId;
+
+            _logger.LogInformation("Transferred {Amount} from {From} to {To} as entry {EntryId}",
+                amount, from, to, entryId);
+
+            return new EntryResult(entryId, Replayed: false);
         }
         catch (PostgresException ex) when (PostgresErrors.IsDuplicateIdempotencyKey(ex))
         {
-            throw new DuplicateEntryException(
-                $"an entry with idempotency key '{idempotencyKey}' already exists", ex);
+            return await _replay.ResolveAsync(idempotencyKey, TransferDescription, legs, ct);
         }
         catch (PostgresException ex) when (PostgresErrors.IsUnbalancedEntry(ex))
         {
@@ -95,11 +114,12 @@ public sealed class TransferService
         }
     }
 
-    public async Task<Guid> SerializableAsync(
+    public async Task<EntryResult> SerializableAsync(
         Guid from, Guid to, Money amount, string idempotencyKey,
         int maxAttempts = 25, CancellationToken ct = default)
     {
         GuardAmount(amount);
+        var legs = Legs(from, to, amount);
 
         for (var attempt = 1; ; attempt++)
         {
@@ -117,16 +137,15 @@ public sealed class TransferService
 
                     EnsureSufficient(from, stored.Balance, amount);
 
-                    await _journal.InsertEntryAsync(conn, tx, entryId, idempotencyKey, "transfer",
-                        DateTimeOffset.UtcNow, Legs(from, to, amount), ct);
+                    await _journal.InsertEntryAsync(conn, tx, entryId, idempotencyKey, TransferDescription,
+                        DateTimeOffset.UtcNow, legs, ct);
 
                     await tx.CommitAsync(ct);
-                    return entryId;
+                    return new EntryResult(entryId, Replayed: false);
                 }
                 catch (PostgresException ex) when (PostgresErrors.IsDuplicateIdempotencyKey(ex))
                 {
-                    throw new DuplicateEntryException(
-                        $"an entry with idempotency key '{idempotencyKey}' already exists", ex);
+                    return await _replay.ResolveAsync(idempotencyKey, TransferDescription, legs, ct);
                 }
                 catch (PostgresException ex) when (PostgresErrors.IsUnbalancedEntry(ex))
                 {
@@ -138,8 +157,7 @@ public sealed class TransferService
                 if (attempt >= maxAttempts)
                 {
                     _logger.LogWarning(
-                        "Gave up on account {AccountId} after {Attempts} serialization failures",
-                        from, attempt);
+                        "Gave up on account {AccountId} after {Attempts} serialization failures", from, attempt);
 
                     throw new SerializationExhaustedException(
                         $"gave up after {attempt} serialization failures", ex);
@@ -153,11 +171,12 @@ public sealed class TransferService
         }
     }
 
-    public async Task<Guid> OptimisticBalanceAsync(
+    public async Task<EntryResult> OptimisticBalanceAsync(
         Guid from, Guid to, Money amount, string idempotencyKey,
         int maxAttempts = 25, CancellationToken ct = default)
     {
         GuardAmount(amount);
+        var legs = Legs(from, to, amount);
 
         for (var attempt = 1; ; attempt++)
         {
@@ -180,8 +199,7 @@ public sealed class TransferService
                     if (attempt >= maxAttempts)
                     {
                         _logger.LogWarning(
-                            "Gave up on account {AccountId} after {Attempts} version conflicts",
-                            from, attempt);
+                            "Gave up on account {AccountId} after {Attempts} version conflicts", from, attempt);
 
                         throw new OptimisticConflictException(
                             $"gave up after {attempt} version conflicts");
@@ -194,16 +212,15 @@ public sealed class TransferService
                     continue;
                 }
 
-                await _journal.InsertEntryAsync(conn, tx, entryId, idempotencyKey, "transfer",
-                    DateTimeOffset.UtcNow, Legs(from, to, amount), ct);
+                await _journal.InsertEntryAsync(conn, tx, entryId, idempotencyKey, TransferDescription,
+                    DateTimeOffset.UtcNow, legs, ct);
 
                 await tx.CommitAsync(ct);
-                return entryId;
+                return new EntryResult(entryId, Replayed: false);
             }
             catch (PostgresException ex) when (PostgresErrors.IsDuplicateIdempotencyKey(ex))
             {
-                throw new DuplicateEntryException(
-                    $"an entry with idempotency key '{idempotencyKey}' already exists", ex);
+                return await _replay.ResolveAsync(idempotencyKey, TransferDescription, legs, ct);
             }
             catch (PostgresException ex) when (PostgresErrors.IsUnbalancedEntry(ex))
             {

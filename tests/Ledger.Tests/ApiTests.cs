@@ -43,6 +43,57 @@ public class ApiTests : IDisposable
 
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
     }
+    [Fact]
+    public async Task Transfer_moves_money_between_accounts()
+    {
+        var (from, to) = await FundedPairAsync(1000);
+
+        var response = await TransferAsync(Guid.NewGuid().ToString(), from, to, 300);
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+
+        Assert.Equal(700L, await BalanceOf(from));
+        Assert.Equal(300L, await BalanceOf(to));
+    }
+
+    [Fact]
+    public async Task Retried_transfer_replays_and_moves_money_once()
+    {
+        var (from, to) = await FundedPairAsync(1000);
+        var key = Guid.NewGuid().ToString();
+
+        var first = await TransferAsync(key, from, to, 300);
+        var second = await TransferAsync(key, from, to, 300);
+
+        Assert.Equal(HttpStatusCode.Created, first.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+
+        var firstBody = await first.Content.ReadFromJsonAsync<EntryResponse>();
+        var secondBody = await second.Content.ReadFromJsonAsync<EntryResponse>();
+
+        Assert.Equal(firstBody!.Id, secondBody!.Id);
+        Assert.True(secondBody.Replayed);
+        Assert.Equal(700L, await BalanceOf(from));
+    }
+
+    [Fact]
+    public async Task Transfer_beyond_the_balance_returns_422()
+    {
+        var (from, to) = await FundedPairAsync(100);
+
+        var response = await TransferAsync(Guid.NewGuid().ToString(), from, to, 500);
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Transfer_from_an_unknown_account_returns_404()
+    {
+        var (_, to) = await FundedPairAsync(100);
+
+        var response = await TransferAsync(Guid.NewGuid().ToString(), Guid.NewGuid(), to, 10);
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
 
     [Fact]
     public async Task Creating_an_account_with_an_unknown_kind_returns_400()
@@ -142,7 +193,44 @@ public class ApiTests : IDisposable
 
         return (cash!.Id, revenue!.Id);
     }
+    private Task<HttpResponseMessage> TransferAsync(string key, Guid from, Guid to, long amountMinor) =>
+    _client.PostAsJsonAsync("/transfers", new
+    {
+        idempotencyKey = key,
+        fromAccountId = from,
+        toAccountId = to,
+        currency = "USD",
+        amountMinor
+    });
 
+    private async Task<long> BalanceOf(Guid id)
+    {
+        var balance = await _client.GetFromJsonAsync<BalanceResponse>($"/accounts/{id}/balance");
+        return balance!.BalanceMinor;
+    }
+
+    private async Task<(Guid From, Guid To)> FundedPairAsync(long amountMinor)
+    {
+        var from = await (await CreateAccountAsync(Code("from"), "asset"))
+            .Content.ReadFromJsonAsync<IdResponse>();
+        var to = await (await CreateAccountAsync(Code("to"), "asset"))
+            .Content.ReadFromJsonAsync<IdResponse>();
+        var opening = await (await CreateAccountAsync(Code("opening"), "equity"))
+            .Content.ReadFromJsonAsync<IdResponse>();
+
+        await _client.PostAsJsonAsync("/entries", new
+        {
+            idempotencyKey = Guid.NewGuid().ToString(),
+            description = "opening balance",
+            lines = new[]
+            {
+                new { accountId = from!.Id,    currency = "USD", amountMinor },
+                new { accountId = opening!.Id, currency = "USD", amountMinor = -amountMinor }
+            }
+        });
+
+        return (from.Id, to!.Id);
+    }
     private Task<HttpResponseMessage> PostEntryAsync(
         string key, Guid cash, Guid revenue, long debit, long credit) =>
         _client.PostAsJsonAsync("/entries", new
