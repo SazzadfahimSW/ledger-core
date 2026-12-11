@@ -21,8 +21,12 @@ builder.Host.UseSerilog();
 var connectionString = builder.Configuration.GetConnectionString("Ledger")
     ?? throw new InvalidOperationException("ConnectionStrings:Ledger is not configured");
 
+var transferStrategy = builder.Configuration
+    .GetValue("Ledger:TransferStrategy", TransferStrategy.RowLock);
+
 builder.Services.AddSingleton(new LedgerDb(connectionString));
 builder.Services.AddSingleton<JournalRepository>();
+builder.Services.AddSingleton<IdempotencyReplay>();
 builder.Services.AddSingleton<LedgerService>();
 builder.Services.AddSingleton<TransferService>();
 builder.Services.AddProblemDetails();
@@ -76,6 +80,17 @@ app.MapPost("/entries", async (PostEntryRequest req, LedgerService store, Cancel
         : Results.Created($"/entries/{result.Id}", new { id = result.Id, replayed = false });
 });
 
+app.MapPost("/transfers", async (TransferRequest req, TransferService transfers, CancellationToken ct) =>
+{
+    var result = await transfers.TransferAsync(
+        transferStrategy, req.FromAccountId, req.ToAccountId,
+        new Money(req.AmountMinor, req.Currency), req.IdempotencyKey, ct);
+
+    return result.Replayed
+        ? Results.Ok(new { id = result.Id, replayed = true })
+        : Results.Created($"/entries/{result.Id}", new { id = result.Id, replayed = false });
+});
+
 app.MapGet("/accounts/{id:guid}/balance", async (Guid id, LedgerService store, CancellationToken ct) =>
 {
     var balance = await store.GetBalanceAsync(id, ct);
@@ -94,3 +109,5 @@ app.MapGet("/reconciliation", async (LedgerService store, CancellationToken ct) 
 app.Run();
 
 Log.CloseAndFlush();
+
+public partial class Program { }

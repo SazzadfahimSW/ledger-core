@@ -9,3 +9,10 @@ public sealed record PostEntryRequest(
     string Description,
     DateTimeOffset? OccurredAt,
     IReadOnlyList<EntryLineRequest> Lines);
+
+public sealed record TransferRequest(
+    string IdempotencyKey,
+    Guid FromAccountId,
+    Guid ToAccountId,
+    string Currency,
+    long AmountMinor);
