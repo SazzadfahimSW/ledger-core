@@ -1,4 +1,5 @@
-﻿using System.Net;
+﻿using Ledger.Api;
+using System.Net;
 using System.Net.Http.Json;
 using Xunit;
 
@@ -177,6 +178,93 @@ public class ApiTests : IDisposable
         var response = await _client.GetAsync($"/accounts/{Guid.NewGuid()}/balance");
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Accounts_page_in_code_order_without_gaps()
+    {
+        var prefix = "zz-" + Guid.NewGuid().ToString("N")[..8];
+
+        foreach (var n in new[] { 1, 2, 3 })
+            await CreateAccountAsync($"{prefix}-{n}", "asset");
+
+        var seen = new List<string>();
+        var cursor = Cursor.Encode($"{prefix}-0");
+
+        while (seen.Count < 3)
+        {
+            var page = await _client.GetFromJsonAsync<Page<AccountSummary>>(
+                $"/accounts?limit=2&cursor={cursor}");
+
+            Assert.NotNull(page);
+
+            foreach (var account in page!.Items.Where(a => a.Code.StartsWith(prefix)))
+                seen.Add(account.Code);
+
+            Assert.NotNull(page.NextCursor);
+            cursor = page.NextCursor!;
+        }
+
+        Assert.Equal([$"{prefix}-1", $"{prefix}-2", $"{prefix}-3"], seen);
+    }
+
+    [Fact]
+    public async Task Account_entries_page_newest_first_without_repeating()
+    {
+        var (from, to) = await FundedPairAsync(1000);
+
+        for (var i = 0; i < 3; i++)
+            await TransferAsync(Guid.NewGuid().ToString(), from, to, 10);
+
+        var ids = new List<Guid>();
+        string? cursor = null;
+        var pages = 0;
+
+        do
+        {
+            var query = cursor is null ? "?limit=2" : $"?limit=2&cursor={cursor}";
+
+            var page = await _client.GetFromJsonAsync<Page<AccountEntryLine>>(
+                $"/accounts/{from}/entries{query}");
+
+            Assert.NotNull(page);
+            ids.AddRange(page!.Items.Select(l => l.EntryId));
+            cursor = page.NextCursor;
+            pages++;
+        }
+        while (cursor is not null && pages < 10);
+
+        Assert.Equal(4, ids.Count);
+        Assert.Equal(4, ids.Distinct().Count());
+    }
+
+    [Fact]
+    public async Task Last_page_of_entries_has_no_cursor()
+    {
+        var (from, _) = await FundedPairAsync(1000);
+
+        var page = await _client.GetFromJsonAsync<Page<AccountEntryLine>>(
+            $"/accounts/{from}/entries?limit=50");
+
+        Assert.NotNull(page);
+        Assert.Single(page!.Items);
+        Assert.Null(page.NextCursor);
+    }
+
+    [Fact]
+    public async Task Entries_for_an_unknown_account_returns_404()
+    {
+        var response = await _client.GetAsync($"/accounts/{Guid.NewGuid()}/entries");
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_malformed_cursor_returns_400()
+    {
+        var response = await _client.GetAsync("/accounts?cursor=not-a-cursor");
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 
     private static string Code(string prefix) => $"{prefix}-{Guid.NewGuid():N}";
