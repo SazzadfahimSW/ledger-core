@@ -26,8 +26,10 @@ var transferStrategy = builder.Configuration
 
 builder.Services.AddSingleton(new LedgerDb(connectionString));
 builder.Services.AddSingleton<JournalRepository>();
+builder.Services.AddSingleton<QueryRepository>();
 builder.Services.AddSingleton<IdempotencyReplay>();
 builder.Services.AddSingleton<LedgerService>();
+builder.Services.AddSingleton<LedgerQueries>();
 builder.Services.AddSingleton<TransferService>();
 builder.Services.AddProblemDetails();
 builder.Services.AddExceptionHandler<LedgerExceptionHandler>();
@@ -66,6 +68,10 @@ app.MapPost("/accounts", async (CreateAccountRequest req, LedgerService store, C
     return Results.Created($"/accounts/{id}", new { id });
 });
 
+app.MapGet("/accounts", async (
+    string? cursor, int? limit, LedgerQueries queries, CancellationToken ct) =>
+    Results.Ok(await queries.ListAccountsAsync(cursor, limit, ct)));
+
 app.MapPost("/entries", async (PostEntryRequest req, LedgerService store, CancellationToken ct) =>
 {
     var lines = req.Lines
@@ -100,6 +106,10 @@ app.MapGet("/accounts/{id:guid}/balance", async (Guid id, LedgerService store, C
         : Results.Ok(new { accountId = id, balanceMinor = balance.AmountMinor, currency = balance.Currency });
 });
 
+app.MapGet("/accounts/{id:guid}/entries", async (
+    Guid id, string? cursor, int? limit, LedgerQueries queries, CancellationToken ct) =>
+    Results.Ok(await queries.ListAccountEntriesAsync(id, cursor, limit, ct)));
+
 app.MapGet("/reconciliation", async (LedgerService store, CancellationToken ct) =>
 {
     var drift = await store.ReconcileAsync(ct);
@@ -109,5 +119,3 @@ app.MapGet("/reconciliation", async (LedgerService store, CancellationToken ct) 
 app.Run();
 
 Log.CloseAndFlush();
-
-public partial class Program { }
