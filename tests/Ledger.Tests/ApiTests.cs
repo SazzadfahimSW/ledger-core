@@ -14,7 +14,7 @@ public class ApiTests : IDisposable
     public ApiTests(PostgresFixture db)
     {
         _factory = new LedgerAppFactory(db.ConnectionString);
-        _client = _factory.CreateClient();
+        _client = _factory.CreateAuthenticatedClient();
     }
 
     public void Dispose()
@@ -44,6 +44,38 @@ public class ApiTests : IDisposable
 
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
     }
+
+    [Fact]
+    public async Task A_request_without_an_api_key_returns_401()
+    {
+        using var anonymous = _factory.CreateClient();
+
+        var response = await anonymous.GetAsync("/accounts");
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_request_with_an_unknown_api_key_returns_401()
+    {
+        using var impostor = _factory.CreateClient();
+        impostor.DefaultRequestHeaders.Add(ApiKey.Header, "lk_not-a-real-key");
+
+        var response = await impostor.GetAsync("/accounts");
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Health_does_not_require_an_api_key()
+    {
+        using var anonymous = _factory.CreateClient();
+
+        var response = await anonymous.GetAsync("/health");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
     [Fact]
     public async Task Transfer_moves_money_between_accounts()
     {
@@ -283,15 +315,16 @@ public class ApiTests : IDisposable
 
         return (cash!.Id, revenue!.Id);
     }
+
     private Task<HttpResponseMessage> TransferAsync(string key, Guid from, Guid to, long amountMinor) =>
-    _client.PostAsJsonAsync("/transfers", new
-    {
-        idempotencyKey = key,
-        fromAccountId = from,
-        toAccountId = to,
-        currency = "USD",
-        amountMinor
-    });
+        _client.PostAsJsonAsync("/transfers", new
+        {
+            idempotencyKey = key,
+            fromAccountId = from,
+            toAccountId = to,
+            currency = "USD",
+            amountMinor
+        });
 
     private async Task<long> BalanceOf(Guid id)
     {
@@ -321,6 +354,7 @@ public class ApiTests : IDisposable
 
         return (from.Id, to!.Id);
     }
+
     private Task<HttpResponseMessage> PostEntryAsync(
         string key, Guid cash, Guid revenue, long debit, long credit) =>
         _client.PostAsJsonAsync("/entries", new
