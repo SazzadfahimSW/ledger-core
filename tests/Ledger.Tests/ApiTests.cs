@@ -189,20 +189,22 @@ public class ApiTests : IDisposable
             await CreateAccountAsync($"{prefix}-{n}", "asset");
 
         var seen = new List<string>();
-        var cursor = Cursor.Encode($"{prefix}-0");
+        string? cursor = Cursor.Encode($"{prefix}-0");
+        var pages = 0;
 
-        while (seen.Count < 3)
+        while (cursor is not null && seen.Count < 3 && pages < 10)
         {
             var page = await _client.GetFromJsonAsync<Page<AccountSummary>>(
                 $"/accounts?limit=2&cursor={cursor}");
 
             Assert.NotNull(page);
 
-            foreach (var account in page!.Items.Where(a => a.Code.StartsWith(prefix)))
-                seen.Add(account.Code);
+            seen.AddRange(page!.Items
+                .Where(a => a.Code.StartsWith(prefix))
+                .Select(a => a.Code));
 
-            Assert.NotNull(page.NextCursor);
-            cursor = page.NextCursor!;
+            cursor = page.NextCursor;
+            pages++;
         }
 
         Assert.Equal([$"{prefix}-1", $"{prefix}-2", $"{prefix}-3"], seen);
