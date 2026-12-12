@@ -5,32 +5,39 @@ namespace Ledger.Api;
 public static class Cursor
 {
     private const char Separator = '\u001f';
+    private const string Version = "1";
 
-    public static string Encode(params string[] parts) =>
-        Convert.ToBase64String(Encoding.UTF8.GetBytes(string.Join(Separator, parts)))
+    public static string Encode(params string[] parts)
+    {
+        var payload = string.Join(Separator, new[] { Version }.Concat(parts));
+
+        return Convert.ToBase64String(Encoding.UTF8.GetBytes(payload))
             .TrimEnd('=')
             .Replace('+', '-')
             .Replace('/', '_');
+    }
 
     public static string[] Decode(string cursor, int expectedParts)
     {
         var padded = cursor.Replace('-', '+').Replace('_', '/');
         padded += new string('=', (4 - padded.Length % 4) % 4);
 
-        string[] parts;
+        string payload;
 
         try
         {
-            parts = Encoding.UTF8.GetString(Convert.FromBase64String(padded)).Split(Separator);
+            payload = Encoding.UTF8.GetString(Convert.FromBase64String(padded));
         }
         catch (FormatException ex)
         {
             throw new InvalidCursorException("cursor is not valid", ex);
         }
 
-        if (parts.Length != expectedParts)
+        var parts = payload.Split(Separator);
+
+        if (parts.Length != expectedParts + 1 || parts[0] != Version)
             throw new InvalidCursorException("cursor is not valid");
 
-        return parts;
+        return parts[1..];
     }
 }

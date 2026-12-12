@@ -75,7 +75,7 @@ public sealed class QueryRepository
 
         cmd.Parameters.Add(new NpgsqlParameter("afterOccurredAt", NpgsqlDbType.TimestampTz)
         {
-            Value = (object?)afterOccurredAt ?? DBNull.Value
+            Value = (object?)afterOccurredAt?.UtcDateTime ?? DBNull.Value
         });
 
         cmd.Parameters.Add(new NpgsqlParameter("afterEntryId", NpgsqlDbType.Uuid)
@@ -90,9 +90,11 @@ public sealed class QueryRepository
 
         while (await reader.ReadAsync(ct))
         {
+            var occurredAt = DateTime.SpecifyKind(reader.GetDateTime(1), DateTimeKind.Utc);
+
             lines.Add(new AccountEntryLine(
                 reader.GetGuid(0),
-                reader.GetFieldValue<DateTimeOffset>(1),
+                new DateTimeOffset(occurredAt),
                 reader.GetString(2),
                 reader.GetInt64(3),
                 reader.GetString(4)));
