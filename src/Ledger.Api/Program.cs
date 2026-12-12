@@ -2,6 +2,7 @@ using DbUp;
 using Ledger.Api;
 using Ledger.Api.Data;
 using Ledger.Api.Services;
+using Microsoft.AspNetCore.Authentication;
 using Serilog;
 using Serilog.Context;
 using Serilog.Events;
@@ -27,6 +28,7 @@ var transferStrategy = builder.Configuration
 builder.Services.AddSingleton(new LedgerDb(connectionString));
 builder.Services.AddSingleton<JournalRepository>();
 builder.Services.AddSingleton<QueryRepository>();
+builder.Services.AddSingleton<ApiKeyRepository>();
 builder.Services.AddSingleton<IdempotencyReplay>();
 builder.Services.AddSingleton<LedgerService>();
 builder.Services.AddSingleton<LedgerQueries>();
@@ -34,6 +36,13 @@ builder.Services.AddSingleton<TransferService>();
 builder.Services.AddProblemDetails();
 builder.Services.AddExceptionHandler<LedgerExceptionHandler>();
 builder.Services.AddHealthChecks().AddCheck<DatabaseHealthCheck>("database");
+
+builder.Services
+    .AddAuthentication(ApiKeyAuthenticationHandler.SchemeName)
+    .AddScheme<AuthenticationSchemeOptions, ApiKeyAuthenticationHandler>(
+        ApiKeyAuthenticationHandler.SchemeName, null);
+
+builder.Services.AddAuthorization();
 
 var app = builder.Build();
 
@@ -45,6 +54,9 @@ app.Use(async (context, next) =>
     using (LogContext.PushProperty("TraceId", context.TraceIdentifier))
         await next();
 });
+
+app.UseAuthentication();
+app.UseAuthorization();
 
 if (app.Environment.IsDevelopment())
 {
@@ -60,19 +72,34 @@ if (app.Environment.IsDevelopment())
     if (!result.Successful) throw result.Error;
 }
 
+var bootstrapKey = builder.Configuration["Ledger:BootstrapApiKey"];
+
+if (!string.IsNullOrWhiteSpace(bootstrapKey))
+{
+    var db = app.Services.GetRequiredService<LedgerDb>();
+    var apiKeys = app.Services.GetRequiredService<ApiKeyRepository>();
+
+    await using var conn = await db.OpenAsync();
+    await apiKeys.EnsureAsync(conn, "bootstrap", ApiKey.Hash(bootstrapKey), CancellationToken.None);
+
+    Log.Information("Bootstrap api key is registered");
+}
+
 app.MapHealthChecks("/health");
 
-app.MapPost("/accounts", async (CreateAccountRequest req, LedgerService store, CancellationToken ct) =>
+var api = app.MapGroup("").RequireAuthorization();
+
+api.MapPost("/accounts", async (CreateAccountRequest req, LedgerService store, CancellationToken ct) =>
 {
     var id = await store.CreateAccountAsync(req.Code, req.Name, req.Kind, req.Currency, ct);
     return Results.Created($"/accounts/{id}", new { id });
 });
 
-app.MapGet("/accounts", async (
+api.MapGet("/accounts", async (
     string? cursor, int? limit, LedgerQueries queries, CancellationToken ct) =>
     Results.Ok(await queries.ListAccountsAsync(cursor, limit, ct)));
 
-app.MapPost("/entries", async (PostEntryRequest req, LedgerService store, CancellationToken ct) =>
+api.MapPost("/entries", async (PostEntryRequest req, LedgerService store, CancellationToken ct) =>
 {
     var lines = req.Lines
         .Select(l => new NewEntryLine(l.AccountId, new Money(l.AmountMinor, l.Currency)))
@@ -86,7 +113,7 @@ app.MapPost("/entries", async (PostEntryRequest req, LedgerService store, Cancel
         : Results.Created($"/entries/{result.Id}", new { id = result.Id, replayed = false });
 });
 
-app.MapPost("/transfers", async (TransferRequest req, TransferService transfers, CancellationToken ct) =>
+api.MapPost("/transfers", async (TransferRequest req, TransferService transfers, CancellationToken ct) =>
 {
     var result = await transfers.TransferAsync(
         transferStrategy, req.FromAccountId, req.ToAccountId,
@@ -97,7 +124,7 @@ app.MapPost("/transfers", async (TransferRequest req, TransferService transfers,
         : Results.Created($"/entries/{result.Id}", new { id = result.Id, replayed = false });
 });
 
-app.MapGet("/accounts/{id:guid}/balance", async (Guid id, LedgerService store, CancellationToken ct) =>
+api.MapGet("/accounts/{id:guid}/balance", async (Guid id, LedgerService store, CancellationToken ct) =>
 {
     var balance = await store.GetBalanceAsync(id, ct);
 
@@ -106,11 +133,11 @@ app.MapGet("/accounts/{id:guid}/balance", async (Guid id, LedgerService store, C
         : Results.Ok(new { accountId = id, balanceMinor = balance.AmountMinor, currency = balance.Currency });
 });
 
-app.MapGet("/accounts/{id:guid}/entries", async (
+api.MapGet("/accounts/{id:guid}/entries", async (
     Guid id, string? cursor, int? limit, LedgerQueries queries, CancellationToken ct) =>
     Results.Ok(await queries.ListAccountEntriesAsync(id, cursor, limit, ct)));
 
-app.MapGet("/reconciliation", async (LedgerService store, CancellationToken ct) =>
+api.MapGet("/reconciliation", async (LedgerService store, CancellationToken ct) =>
 {
     var drift = await store.ReconcileAsync(ct);
     return Results.Ok(new { balanced = drift.Count == 0, drift });
@@ -119,3 +146,5 @@ app.MapGet("/reconciliation", async (LedgerService store, CancellationToken ct) 
 app.Run();
 
 Log.CloseAndFlush();
+
+public partial class Program { }
