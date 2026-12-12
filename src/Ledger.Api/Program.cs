@@ -58,7 +58,7 @@ app.Use(async (context, next) =>
 app.UseAuthentication();
 app.UseAuthorization();
 
-if (app.Environment.IsDevelopment())
+if (builder.Configuration.GetValue("Ledger:RunMigrationsOnStartup", app.Environment.IsDevelopment()))
 {
     var migrations = Path.Combine(AppContext.BaseDirectory, "db", "migrations");
 
@@ -70,6 +70,8 @@ if (app.Environment.IsDevelopment())
 
     var result = upgrader.PerformUpgrade();
     if (!result.Successful) throw result.Error;
+
+    Log.Information("Database schema is up to date");
 }
 
 var bootstrapKey = builder.Configuration["Ledger:BootstrapApiKey"];
