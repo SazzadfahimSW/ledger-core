@@ -37,16 +37,19 @@ public sealed class ApiKeyAuthenticationHandler : AuthenticationHandler<Authenti
 
         await using var conn = await _db.OpenAsync(Context.RequestAborted);
 
-        var name = await _keys.FindActiveNameAsync(
+        var record = await _keys.FindActiveAsync(
             conn, ApiKey.Hash(presented), Context.RequestAborted);
 
-        if (name is null)
+        if (record is null)
         {
             Logger.LogWarning("Rejected an unknown or revoked api key");
             return AuthenticateResult.Fail("api key is not valid");
         }
 
-        var identity = new ClaimsIdentity([new Claim(ClaimTypes.Name, name)], SchemeName);
+        var claims = new List<Claim> { new(ClaimTypes.Name, record.Name) };
+        claims.AddRange(record.Scopes.Select(s => new Claim(ApiKey.ScopeClaim, s)));
+
+        var identity = new ClaimsIdentity(claims, SchemeName);
 
         return AuthenticateResult.Success(
             new AuthenticationTicket(new ClaimsPrincipal(identity), SchemeName));

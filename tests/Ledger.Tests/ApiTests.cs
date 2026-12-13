@@ -1,4 +1,5 @@
 ﻿using Ledger.Api;
+using Ledger.Api.Data;
 using System.Net;
 using System.Net.Http.Json;
 using Xunit;
@@ -10,9 +11,11 @@ public class ApiTests : IDisposable
 {
     private readonly LedgerAppFactory _factory;
     private readonly HttpClient _client;
+    private readonly string _connectionString;
 
     public ApiTests(PostgresFixture db)
     {
+        _connectionString = db.ConnectionString;
         _factory = new LedgerAppFactory(db.ConnectionString);
         _client = _factory.CreateAuthenticatedClient();
     }
@@ -301,6 +304,27 @@ public class ApiTests : IDisposable
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 
+    [Fact]
+    public async Task A_read_only_key_can_list_accounts()
+    {
+        using var reader = await ClientWithScopesAsync(Scopes.Read);
+
+        var response = await reader.GetAsync("/accounts");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_read_only_key_cannot_create_an_account()
+    {
+        using var reader = await ClientWithScopesAsync(Scopes.Read);
+
+        var response = await reader.PostAsJsonAsync("/accounts",
+            new { code = Code("nope"), name = "Nope", kind = "asset", currency = "USD" });
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
     private static string Code(string prefix) => $"{prefix}-{Guid.NewGuid():N}";
 
     private Task<HttpResponseMessage> CreateAccountAsync(string code, string kind) =>
@@ -367,6 +391,19 @@ public class ApiTests : IDisposable
                 new { accountId = revenue, currency = "USD", amountMinor = credit }
             }
         });
+
+    private async Task<HttpClient> ClientWithScopesAsync(params string[] scopes)
+    {
+        var key = ApiKey.Generate();
+
+        await using var conn = await new LedgerDb(_connectionString).OpenAsync();
+        await new ApiKeyRepository().EnsureAsync(
+            conn, "scoped-test", ApiKey.Hash(key), scopes, CancellationToken.None);
+
+        var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.Add(ApiKey.Header, key);
+        return client;
+    }
 
     private sealed record IdResponse(Guid Id);
     private sealed record EntryResponse(Guid Id, bool Replayed);

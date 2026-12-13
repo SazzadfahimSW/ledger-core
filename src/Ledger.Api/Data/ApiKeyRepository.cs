@@ -5,11 +5,11 @@ namespace Ledger.Api.Data;
 
 public sealed class ApiKeyRepository
 {
-    public async Task<string?> FindActiveNameAsync(
+    public async Task<ApiKeyRecord?> FindActiveAsync(
         NpgsqlConnection conn, byte[] keyHash, CancellationToken ct)
     {
         const string sql = """
-            select name
+            select name, scopes
             from api_key
             where key_hash = @hash and revoked_at is null
             """;
@@ -17,15 +17,20 @@ public sealed class ApiKeyRepository
         await using var cmd = new NpgsqlCommand(sql, conn);
         cmd.Parameters.Add(new NpgsqlParameter("hash", NpgsqlDbType.Bytea) { Value = keyHash });
 
-        return await cmd.ExecuteScalarAsync(ct) as string;
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+
+        if (!await reader.ReadAsync(ct)) return null;
+
+        return new ApiKeyRecord(reader.GetString(0), reader.GetFieldValue<string[]>(1));
     }
 
     public async Task EnsureAsync(
-        NpgsqlConnection conn, string name, byte[] keyHash, CancellationToken ct)
+        NpgsqlConnection conn, string name, byte[] keyHash,
+        string[] scopes, CancellationToken ct)
     {
         const string sql = """
-            insert into api_key (id, name, key_hash)
-            values (@id, @name, @hash)
+            insert into api_key (id, name, key_hash, scopes)
+            values (@id, @name, @hash, @scopes)
             on conflict (key_hash) do nothing
             """;
 
@@ -33,6 +38,10 @@ public sealed class ApiKeyRepository
         cmd.Parameters.AddWithValue("id", Guid.NewGuid());
         cmd.Parameters.AddWithValue("name", name);
         cmd.Parameters.Add(new NpgsqlParameter("hash", NpgsqlDbType.Bytea) { Value = keyHash });
+
+        cmd.Parameters.Add(new NpgsqlParameter(
+            "scopes", NpgsqlDbType.Array | NpgsqlDbType.Text)
+        { Value = scopes });
 
         await cmd.ExecuteNonQueryAsync(ct);
     }

@@ -42,7 +42,12 @@ builder.Services
     .AddScheme<AuthenticationSchemeOptions, ApiKeyAuthenticationHandler>(
         ApiKeyAuthenticationHandler.SchemeName, null);
 
-builder.Services.AddAuthorization();
+builder.Services.AddAuthorization(options =>
+{
+    options.AddPolicy(Scopes.Read, p => p.RequireClaim(ApiKey.ScopeClaim, Scopes.Read));
+    options.AddPolicy(Scopes.Write, p => p.RequireClaim(ApiKey.ScopeClaim, Scopes.Write));
+    options.AddPolicy(Scopes.Demo, p => p.RequireClaim(ApiKey.ScopeClaim, Scopes.Demo));
+});
 
 var app = builder.Build();
 
@@ -82,26 +87,46 @@ if (!string.IsNullOrWhiteSpace(bootstrapKey))
     var apiKeys = app.Services.GetRequiredService<ApiKeyRepository>();
 
     await using var conn = await db.OpenAsync();
-    await apiKeys.EnsureAsync(conn, "bootstrap", ApiKey.Hash(bootstrapKey), CancellationToken.None);
+
+    await apiKeys.EnsureAsync(
+        conn, "bootstrap", ApiKey.Hash(bootstrapKey), Scopes.Full, CancellationToken.None);
 
     Log.Information("Bootstrap api key is registered");
 }
 
+app.MapGet("/", () => Results.Ok(new
+{
+    service = "ledger-core",
+    endpoints = new[]
+    {
+        "GET  /health",
+        "GET  /accounts",
+        "POST /accounts",
+        "GET  /accounts/{id}/balance",
+        "GET  /accounts/{id}/entries",
+        "POST /entries",
+        "POST /transfers",
+        "GET  /reconciliation"
+    },
+    note = "All endpoints except /health require an X-API-Key header."
+}));
+
 app.MapHealthChecks("/health");
 
-var api = app.MapGroup("").RequireAuthorization();
+var read = app.MapGroup("").RequireAuthorization(Scopes.Read);
+var write = app.MapGroup("").RequireAuthorization(Scopes.Write);
 
-api.MapPost("/accounts", async (CreateAccountRequest req, LedgerService store, CancellationToken ct) =>
+write.MapPost("/accounts", async (CreateAccountRequest req, LedgerService store, CancellationToken ct) =>
 {
     var id = await store.CreateAccountAsync(req.Code, req.Name, req.Kind, req.Currency, ct);
     return Results.Created($"/accounts/{id}", new { id });
 });
 
-api.MapGet("/accounts", async (
+read.MapGet("/accounts", async (
     string? cursor, int? limit, LedgerQueries queries, CancellationToken ct) =>
     Results.Ok(await queries.ListAccountsAsync(cursor, limit, ct)));
 
-api.MapPost("/entries", async (PostEntryRequest req, LedgerService store, CancellationToken ct) =>
+write.MapPost("/entries", async (PostEntryRequest req, LedgerService store, CancellationToken ct) =>
 {
     var lines = req.Lines
         .Select(l => new NewEntryLine(l.AccountId, new Money(l.AmountMinor, l.Currency)))
@@ -115,7 +140,7 @@ api.MapPost("/entries", async (PostEntryRequest req, LedgerService store, Cancel
         : Results.Created($"/entries/{result.Id}", new { id = result.Id, replayed = false });
 });
 
-api.MapPost("/transfers", async (TransferRequest req, TransferService transfers, CancellationToken ct) =>
+write.MapPost("/transfers", async (TransferRequest req, TransferService transfers, CancellationToken ct) =>
 {
     var result = await transfers.TransferAsync(
         transferStrategy, req.FromAccountId, req.ToAccountId,
@@ -126,7 +151,7 @@ api.MapPost("/transfers", async (TransferRequest req, TransferService transfers,
         : Results.Created($"/entries/{result.Id}", new { id = result.Id, replayed = false });
 });
 
-api.MapGet("/accounts/{id:guid}/balance", async (Guid id, LedgerService store, CancellationToken ct) =>
+read.MapGet("/accounts/{id:guid}/balance", async (Guid id, LedgerService store, CancellationToken ct) =>
 {
     var balance = await store.GetBalanceAsync(id, ct);
 
@@ -135,11 +160,11 @@ api.MapGet("/accounts/{id:guid}/balance", async (Guid id, LedgerService store, C
         : Results.Ok(new { accountId = id, balanceMinor = balance.AmountMinor, currency = balance.Currency });
 });
 
-api.MapGet("/accounts/{id:guid}/entries", async (
+read.MapGet("/accounts/{id:guid}/entries", async (
     Guid id, string? cursor, int? limit, LedgerQueries queries, CancellationToken ct) =>
     Results.Ok(await queries.ListAccountEntriesAsync(id, cursor, limit, ct)));
 
-api.MapGet("/reconciliation", async (LedgerService store, CancellationToken ct) =>
+read.MapGet("/reconciliation", async (LedgerService store, CancellationToken ct) =>
 {
     var drift = await store.ReconcileAsync(ct);
     return Results.Ok(new { balanced = drift.Count == 0, drift });
