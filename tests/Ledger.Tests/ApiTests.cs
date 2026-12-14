@@ -49,37 +49,6 @@ public class ApiTests : IDisposable
     }
 
     [Fact]
-    public async Task A_request_without_an_api_key_returns_401()
-    {
-        using var anonymous = _factory.CreateClient();
-
-        var response = await anonymous.GetAsync("/accounts");
-
-        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
-    }
-
-    [Fact]
-    public async Task A_request_with_an_unknown_api_key_returns_401()
-    {
-        using var impostor = _factory.CreateClient();
-        impostor.DefaultRequestHeaders.Add(ApiKey.Header, "lk_not-a-real-key");
-
-        var response = await impostor.GetAsync("/accounts");
-
-        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
-    }
-
-    [Fact]
-    public async Task Health_does_not_require_an_api_key()
-    {
-        using var anonymous = _factory.CreateClient();
-
-        var response = await anonymous.GetAsync("/health");
-
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-    }
-
-    [Fact]
     public async Task Transfer_moves_money_between_accounts()
     {
         var (from, to) = await FundedPairAsync(1000);
@@ -325,6 +294,103 @@ public class ApiTests : IDisposable
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
     }
 
+    [Fact]
+    public async Task A_request_without_an_api_key_returns_401()
+    {
+        using var anonymous = _factory.CreateSecureClient();
+
+        var response = await anonymous.GetAsync("/accounts");
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_request_with_an_unknown_api_key_returns_401()
+    {
+        using var impostor = _factory.CreateSecureClient();
+        impostor.DefaultRequestHeaders.Add(ApiKey.Header, "lk_not-a-real-key");
+
+        var response = await impostor.GetAsync("/accounts");
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Health_does_not_require_an_api_key()
+    {
+        using var anonymous = _factory.CreateSecureClient();
+
+        var response = await anonymous.GetAsync("/health");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Signup_creates_a_session()
+    {
+        using var client = _factory.CreateSecureClient();
+
+        var response = await client.PostAsJsonAsync("/auth/signup",
+            new { email = $"user-{Guid.NewGuid():N}@example.com", password = "correct-horse-battery" });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains(response.Headers.GetValues("Set-Cookie"), c => c.StartsWith("ledger_session="));
+    }
+
+    [Fact]
+    public async Task Signing_up_twice_with_one_email_returns_409()
+    {
+        using var client = _factory.CreateSecureClient();
+        var email = $"user-{Guid.NewGuid():N}@example.com";
+
+        await client.PostAsJsonAsync("/auth/signup", new { email, password = "correct-horse-battery" });
+        var second = await client.PostAsJsonAsync("/auth/signup", new { email, password = "correct-horse-battery" });
+
+        Assert.Equal(HttpStatusCode.Conflict, second.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_short_password_is_rejected()
+    {
+        using var client = _factory.CreateSecureClient();
+
+        var response = await client.PostAsJsonAsync("/auth/signup",
+            new { email = $"user-{Guid.NewGuid():N}@example.com", password = "short" });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_wrong_password_returns_401()
+    {
+        using var client = _factory.CreateSecureClient();
+        var email = $"user-{Guid.NewGuid():N}@example.com";
+
+        await client.PostAsJsonAsync("/auth/signup", new { email, password = "correct-horse-battery" });
+
+        var response = await client.PostAsJsonAsync("/auth/login",
+            new { email, password = "wrong-horse-battery" });
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_signed_in_session_can_use_the_ledger()
+    {
+        using var client = _factory.CreateSecureClient();
+
+        var signup = await client.PostAsJsonAsync("/auth/signup",
+            new { email = $"user-{Guid.NewGuid():N}@example.com", password = "correct-horse-battery" });
+
+        Assert.Equal(HttpStatusCode.OK, signup.StatusCode);
+
+        var me = await client.GetAsync("/auth/me");
+        Assert.Equal(HttpStatusCode.OK, me.StatusCode);
+
+        var accounts = await client.GetAsync("/accounts");
+        Assert.Equal(HttpStatusCode.OK, accounts.StatusCode);
+    }
+
     private static string Code(string prefix) => $"{prefix}-{Guid.NewGuid():N}";
 
     private Task<HttpResponseMessage> CreateAccountAsync(string code, string kind) =>
@@ -400,7 +466,7 @@ public class ApiTests : IDisposable
         await new ApiKeyRepository().EnsureAsync(
             conn, "scoped-test", ApiKey.Hash(key), scopes, CancellationToken.None);
 
-        var client = _factory.CreateClient();
+        var client = _factory.CreateSecureClient();
         client.DefaultRequestHeaders.Add(ApiKey.Header, key);
         return client;
     }

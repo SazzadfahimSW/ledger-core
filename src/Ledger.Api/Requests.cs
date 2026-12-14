@@ -16,3 +16,7 @@ public sealed record TransferRequest(
     Guid ToAccountId,
     string Currency,
     long AmountMinor);
+
+public sealed record SignupRequest(string Email, string Password);
+
+public sealed record LoginRequest(string Email, string Password);

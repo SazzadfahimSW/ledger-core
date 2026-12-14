@@ -8,13 +8,20 @@ public sealed class LedgerAppFactory : WebApplicationFactory<Program>
 {
     public const string TestApiKey = "lk_integration-tests";
 
+    private static new readonly WebApplicationFactoryClientOptions ClientOptions = new()
+    {
+        BaseAddress = new Uri("https://localhost")
+    };
+
     private readonly string _connectionString;
 
     public LedgerAppFactory(string connectionString) => _connectionString = connectionString;
 
+    public HttpClient CreateSecureClient() => CreateClient(ClientOptions);
+
     public HttpClient CreateAuthenticatedClient()
     {
-        var client = CreateClient();
+        var client = CreateSecureClient();
         client.DefaultRequestHeaders.Add(ApiKey.Header, TestApiKey);
         return client;
     }
