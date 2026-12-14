@@ -1,4 +1,5 @@
-﻿using Npgsql;
+﻿using Ledger.Api.Workspaces;
+using Npgsql;
 using Xunit;
 
 namespace Ledger.Tests;
@@ -95,13 +96,20 @@ public class SchemaTests
         NpgsqlConnection conn, string code, string currency = "USD")
     {
         var id = Guid.NewGuid();
+
         await using var cmd = new NpgsqlCommand(
-            "insert into account (id, code, name, kind, currency) values (@id, @code, @code, 'asset', @cur)",
-            conn);
+            """
+            insert into account (id, workspace_id, code, name, kind, currency)
+            values (@id, @workspaceId, @code, @code, 'asset', @currency)
+            """, conn);
+
         cmd.Parameters.AddWithValue("id", id);
+        cmd.Parameters.AddWithValue("workspaceId", WellKnownWorkspaces.Demo);
         cmd.Parameters.AddWithValue("code", code);
-        cmd.Parameters.AddWithValue("cur", currency);
+        cmd.Parameters.AddWithValue("currency", currency);
+
         await cmd.ExecuteNonQueryAsync();
+
         return id;
     }
 

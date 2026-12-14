@@ -10,10 +10,11 @@ internal static class TestServices
     {
         var db = new LedgerDb(connectionString);
         var journal = new JournalRepository();
+        var queries = new QueryRepository();
         var replay = new IdempotencyReplay(db, journal, NullLogger<IdempotencyReplay>.Instance);
 
         return (
-            new LedgerService(db, journal, replay, NullLogger<LedgerService>.Instance),
-            new TransferService(db, journal, replay, NullLogger<TransferService>.Instance));
+            new LedgerService(db, journal, queries, replay, NullLogger<LedgerService>.Instance),
+            new TransferService(db, journal, queries, replay, NullLogger<TransferService>.Instance));
     }
 }

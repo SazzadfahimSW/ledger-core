@@ -18,19 +18,19 @@ public sealed class LedgerQueries
     }
 
     public async Task<Page<AccountSummary>> ListAccountsAsync(
-        string? cursor, int? limit, CancellationToken ct = default)
+        Guid workspaceId, string? cursor, int? limit, CancellationToken ct = default)
     {
         var take = Clamp(limit);
         var afterCode = cursor is null ? null : Cursor.Decode(cursor, 1)[0];
 
         await using var conn = await _db.OpenAsync(ct);
-        var rows = await _queries.ListAccountsAsync(conn, afterCode, take + 1, ct);
+        var rows = await _queries.ListAccountsAsync(conn, workspaceId, afterCode, take + 1, ct);
 
         return Paginate(rows, take, a => Cursor.Encode(a.Code));
     }
 
     public async Task<Page<AccountEntryLine>> ListAccountEntriesAsync(
-        Guid accountId, string? cursor, int? limit, CancellationToken ct = default)
+        Guid workspaceId, Guid accountId, string? cursor, int? limit, CancellationToken ct = default)
     {
         var take = Clamp(limit);
 
@@ -54,7 +54,7 @@ public sealed class LedgerQueries
 
         await using var conn = await _db.OpenAsync(ct);
 
-        if (!await _queries.AccountExistsAsync(conn, accountId, ct))
+        if (!await _queries.AccountInWorkspaceAsync(conn, workspaceId, accountId, ct))
             throw new AccountNotFoundException($"account {accountId} does not exist");
 
         var rows = await _queries.ListAccountEntriesAsync(

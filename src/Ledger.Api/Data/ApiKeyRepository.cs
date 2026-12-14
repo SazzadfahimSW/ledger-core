@@ -9,9 +9,10 @@ public sealed class ApiKeyRepository
         NpgsqlConnection conn, byte[] keyHash, CancellationToken ct)
     {
         const string sql = """
-            select name, scopes
-            from api_key
-            where key_hash = @hash and revoked_at is null
+            select k.name, k.scopes, w.id, w.slug
+            from api_key k
+            join workspace w on w.id = k.workspace_id
+            where k.key_hash = @hash and k.revoked_at is null
             """;
 
         await using var cmd = new NpgsqlCommand(sql, conn);
@@ -21,16 +22,20 @@ public sealed class ApiKeyRepository
 
         if (!await reader.ReadAsync(ct)) return null;
 
-        return new ApiKeyRecord(reader.GetString(0), reader.GetFieldValue<string[]>(1));
+        return new ApiKeyRecord(
+            reader.GetString(0),
+            reader.GetFieldValue<string[]>(1),
+            reader.GetGuid(2),
+            reader.GetString(3));
     }
 
     public async Task EnsureAsync(
         NpgsqlConnection conn, string name, byte[] keyHash,
-        string[] scopes, CancellationToken ct)
+        string[] scopes, Guid workspaceId, CancellationToken ct)
     {
         const string sql = """
-            insert into api_key (id, name, key_hash, scopes)
-            values (@id, @name, @hash, @scopes)
+            insert into api_key (id, name, key_hash, scopes, workspace_id)
+            values (@id, @name, @hash, @scopes, @workspaceId)
             on conflict (key_hash) do nothing
             """;
 
@@ -42,6 +47,8 @@ public sealed class ApiKeyRepository
         cmd.Parameters.Add(new NpgsqlParameter(
             "scopes", NpgsqlDbType.Array | NpgsqlDbType.Text)
         { Value = scopes });
+
+        cmd.Parameters.AddWithValue("workspaceId", workspaceId);
 
         await cmd.ExecuteNonQueryAsync(ct);
     }

@@ -1,5 +1,6 @@
 ﻿using Ledger.Api;
 using Ledger.Api.Data;
+using Ledger.Api.Workspaces;
 using System.Net;
 using System.Net.Http.Json;
 using Xunit;
@@ -9,6 +10,8 @@ namespace Ledger.Tests;
 [Collection(nameof(PostgresCollection))]
 public class ApiTests : IDisposable
 {
+    private const string Ws = "/workspaces/demo";
+
     private readonly LedgerAppFactory _factory;
     private readonly HttpClient _client;
     private readonly string _connectionString;
@@ -103,7 +106,7 @@ public class ApiTests : IDisposable
     [Fact]
     public async Task Creating_an_account_with_an_unknown_kind_returns_400()
     {
-        var response = await _client.PostAsJsonAsync("/accounts",
+        var response = await _client.PostAsJsonAsync($"{Ws}/accounts",
             new { code = Code("x"), name = "X", kind = "banana", currency = "USD" });
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
@@ -112,7 +115,7 @@ public class ApiTests : IDisposable
     [Fact]
     public async Task Creating_an_account_with_a_bad_currency_returns_400()
     {
-        var response = await _client.PostAsJsonAsync("/accounts",
+        var response = await _client.PostAsJsonAsync($"{Ws}/accounts",
             new { code = Code("x"), name = "X", kind = "asset", currency = "usd" });
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
@@ -126,7 +129,7 @@ public class ApiTests : IDisposable
         var response = await PostEntryAsync(Guid.NewGuid().ToString(), cash, revenue, 2500, -2500);
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
 
-        var balance = await _client.GetFromJsonAsync<BalanceResponse>($"/accounts/{cash}/balance");
+        var balance = await _client.GetFromJsonAsync<BalanceResponse>($"{Ws}/accounts/{cash}/balance");
         Assert.Equal(2500L, balance!.BalanceMinor);
         Assert.Equal("USD", balance.Currency);
     }
@@ -150,7 +153,7 @@ public class ApiTests : IDisposable
         Assert.True(secondBody.Replayed);
 
         // the retry must not have moved the money a second time
-        var balance = await _client.GetFromJsonAsync<BalanceResponse>($"/accounts/{cash}/balance");
+        var balance = await _client.GetFromJsonAsync<BalanceResponse>($"{Ws}/accounts/{cash}/balance");
         Assert.Equal(2500L, balance!.BalanceMinor);
     }
 
@@ -179,7 +182,15 @@ public class ApiTests : IDisposable
     [Fact]
     public async Task Balance_of_an_unknown_account_returns_404()
     {
-        var response = await _client.GetAsync($"/accounts/{Guid.NewGuid()}/balance");
+        var response = await _client.GetAsync($"{Ws}/accounts/{Guid.NewGuid()}/balance");
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_workspace_you_are_not_in_returns_404()
+    {
+        var response = await _client.GetAsync("/workspaces/not-a-workspace/accounts");
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
@@ -199,7 +210,7 @@ public class ApiTests : IDisposable
         while (cursor is not null && seen.Count < 3 && pages < 10)
         {
             var page = await _client.GetFromJsonAsync<Page<AccountSummary>>(
-                $"/accounts?limit=2&cursor={cursor}");
+                $"{Ws}/accounts?limit=2&cursor={cursor}");
 
             Assert.NotNull(page);
 
@@ -231,7 +242,7 @@ public class ApiTests : IDisposable
             var query = cursor is null ? "?limit=2" : $"?limit=2&cursor={cursor}";
 
             var page = await _client.GetFromJsonAsync<Page<AccountEntryLine>>(
-                $"/accounts/{from}/entries{query}");
+                $"{Ws}/accounts/{from}/entries{query}");
 
             Assert.NotNull(page);
             ids.AddRange(page!.Items.Select(l => l.EntryId));
@@ -250,7 +261,7 @@ public class ApiTests : IDisposable
         var (from, _) = await FundedPairAsync(1000);
 
         var page = await _client.GetFromJsonAsync<Page<AccountEntryLine>>(
-            $"/accounts/{from}/entries?limit=50");
+            $"{Ws}/accounts/{from}/entries?limit=50");
 
         Assert.NotNull(page);
         Assert.Single(page!.Items);
@@ -260,7 +271,7 @@ public class ApiTests : IDisposable
     [Fact]
     public async Task Entries_for_an_unknown_account_returns_404()
     {
-        var response = await _client.GetAsync($"/accounts/{Guid.NewGuid()}/entries");
+        var response = await _client.GetAsync($"{Ws}/accounts/{Guid.NewGuid()}/entries");
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
@@ -268,7 +279,7 @@ public class ApiTests : IDisposable
     [Fact]
     public async Task A_malformed_cursor_returns_400()
     {
-        var response = await _client.GetAsync("/accounts?cursor=not-a-cursor");
+        var response = await _client.GetAsync($"{Ws}/accounts?cursor=not-a-cursor");
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
@@ -278,7 +289,7 @@ public class ApiTests : IDisposable
     {
         using var reader = await ClientWithScopesAsync(Scopes.Read);
 
-        var response = await reader.GetAsync("/accounts");
+        var response = await reader.GetAsync($"{Ws}/accounts");
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
     }
@@ -288,7 +299,7 @@ public class ApiTests : IDisposable
     {
         using var reader = await ClientWithScopesAsync(Scopes.Read);
 
-        var response = await reader.PostAsJsonAsync("/accounts",
+        var response = await reader.PostAsJsonAsync($"{Ws}/accounts",
             new { code = Code("nope"), name = "Nope", kind = "asset", currency = "USD" });
 
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
@@ -299,7 +310,7 @@ public class ApiTests : IDisposable
     {
         using var anonymous = _factory.CreateSecureClient();
 
-        var response = await anonymous.GetAsync("/accounts");
+        var response = await anonymous.GetAsync($"{Ws}/accounts");
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
@@ -310,7 +321,7 @@ public class ApiTests : IDisposable
         using var impostor = _factory.CreateSecureClient();
         impostor.DefaultRequestHeaders.Add(ApiKey.Header, "lk_not-a-real-key");
 
-        var response = await impostor.GetAsync("/accounts");
+        var response = await impostor.GetAsync($"{Ws}/accounts");
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
@@ -375,7 +386,7 @@ public class ApiTests : IDisposable
     }
 
     [Fact]
-    public async Task A_signed_in_session_can_use_the_ledger()
+    public async Task A_new_user_gets_a_personal_workspace_and_sees_the_demo_one()
     {
         using var client = _factory.CreateSecureClient();
 
@@ -387,14 +398,51 @@ public class ApiTests : IDisposable
         var me = await client.GetAsync("/auth/me");
         Assert.Equal(HttpStatusCode.OK, me.StatusCode);
 
-        var accounts = await client.GetAsync("/accounts");
-        Assert.Equal(HttpStatusCode.OK, accounts.StatusCode);
+        var workspaces = await client.GetFromJsonAsync<List<WorkspaceResponse>>("/workspaces");
+
+        Assert.NotNull(workspaces);
+        Assert.Contains(workspaces!, w => w.Kind == "personal" && w.Role == WorkspaceRoles.Owner);
+        Assert.Contains(workspaces!, w => w.Slug == "demo" && w.Role == WorkspaceRoles.Viewer);
+    }
+
+    [Fact]
+    public async Task A_viewer_cannot_write_to_the_shared_workspace()
+    {
+        using var client = _factory.CreateSecureClient();
+
+        await client.PostAsJsonAsync("/auth/signup",
+            new { email = $"user-{Guid.NewGuid():N}@example.com", password = "correct-horse-battery" });
+
+        var read = await client.GetAsync($"{Ws}/accounts");
+        Assert.Equal(HttpStatusCode.OK, read.StatusCode);
+
+        var write = await client.PostAsJsonAsync($"{Ws}/accounts",
+            new { code = Code("nope"), name = "Nope", kind = "asset", currency = "USD" });
+
+        Assert.Equal(HttpStatusCode.Forbidden, write.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_user_can_write_in_their_own_workspace()
+    {
+        using var client = _factory.CreateSecureClient();
+
+        await client.PostAsJsonAsync("/auth/signup",
+            new { email = $"user-{Guid.NewGuid():N}@example.com", password = "correct-horse-battery" });
+
+        var workspaces = await client.GetFromJsonAsync<List<WorkspaceResponse>>("/workspaces");
+        var personal = workspaces!.Single(w => w.Kind == "personal");
+
+        var response = await client.PostAsJsonAsync($"/workspaces/{personal.Slug}/accounts",
+            new { code = "cash", name = "Cash", kind = "asset", currency = "USD" });
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
     }
 
     private static string Code(string prefix) => $"{prefix}-{Guid.NewGuid():N}";
 
     private Task<HttpResponseMessage> CreateAccountAsync(string code, string kind) =>
-        _client.PostAsJsonAsync("/accounts", new { code, name = code, kind, currency = "USD" });
+        _client.PostAsJsonAsync($"{Ws}/accounts", new { code, name = code, kind, currency = "USD" });
 
     private async Task<(Guid Cash, Guid Revenue)> CreatePairAsync()
     {
@@ -407,7 +455,7 @@ public class ApiTests : IDisposable
     }
 
     private Task<HttpResponseMessage> TransferAsync(string key, Guid from, Guid to, long amountMinor) =>
-        _client.PostAsJsonAsync("/transfers", new
+        _client.PostAsJsonAsync($"{Ws}/transfers", new
         {
             idempotencyKey = key,
             fromAccountId = from,
@@ -418,7 +466,7 @@ public class ApiTests : IDisposable
 
     private async Task<long> BalanceOf(Guid id)
     {
-        var balance = await _client.GetFromJsonAsync<BalanceResponse>($"/accounts/{id}/balance");
+        var balance = await _client.GetFromJsonAsync<BalanceResponse>($"{Ws}/accounts/{id}/balance");
         return balance!.BalanceMinor;
     }
 
@@ -431,7 +479,7 @@ public class ApiTests : IDisposable
         var opening = await (await CreateAccountAsync(Code("opening"), "equity"))
             .Content.ReadFromJsonAsync<IdResponse>();
 
-        await _client.PostAsJsonAsync("/entries", new
+        await _client.PostAsJsonAsync($"{Ws}/entries", new
         {
             idempotencyKey = Guid.NewGuid().ToString(),
             description = "opening balance",
@@ -447,7 +495,7 @@ public class ApiTests : IDisposable
 
     private Task<HttpResponseMessage> PostEntryAsync(
         string key, Guid cash, Guid revenue, long debit, long credit) =>
-        _client.PostAsJsonAsync("/entries", new
+        _client.PostAsJsonAsync($"{Ws}/entries", new
         {
             idempotencyKey = key,
             description = "test",
@@ -464,7 +512,8 @@ public class ApiTests : IDisposable
 
         await using var conn = await new LedgerDb(_connectionString).OpenAsync();
         await new ApiKeyRepository().EnsureAsync(
-            conn, "scoped-test", ApiKey.Hash(key), scopes, CancellationToken.None);
+            conn, "scoped-test", ApiKey.Hash(key), scopes,
+            WellKnownWorkspaces.Demo, CancellationToken.None);
 
         var client = _factory.CreateSecureClient();
         client.DefaultRequestHeaders.Add(ApiKey.Header, key);
@@ -474,4 +523,5 @@ public class ApiTests : IDisposable
     private sealed record IdResponse(Guid Id);
     private sealed record EntryResponse(Guid Id, bool Replayed);
     private sealed record BalanceResponse(Guid AccountId, long BalanceMinor, string Currency);
+    private sealed record WorkspaceResponse(Guid WorkspaceId, string Slug, string Name, string Kind, string Role);
 }

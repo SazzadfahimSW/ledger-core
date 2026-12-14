@@ -11,20 +11,24 @@ public sealed class LedgerService
 
     private readonly LedgerDb _db;
     private readonly JournalRepository _journal;
+    private readonly QueryRepository _queries;
     private readonly IdempotencyReplay _replay;
     private readonly ILogger<LedgerService> _logger;
 
     public LedgerService(
-        LedgerDb db, JournalRepository journal, IdempotencyReplay replay, ILogger<LedgerService> logger)
+        LedgerDb db, JournalRepository journal, QueryRepository queries,
+        IdempotencyReplay replay, ILogger<LedgerService> logger)
     {
         _db = db;
         _journal = journal;
+        _queries = queries;
         _replay = replay;
         _logger = logger;
     }
 
     public async Task<Guid> CreateAccountAsync(
-        string code, string name, string kind, string currency, CancellationToken ct = default)
+        Guid workspaceId, string code, string name, string kind, string currency,
+        CancellationToken ct = default)
     {
         if (!AccountKinds.Contains(kind))
             throw new ArgumentException(
@@ -41,7 +45,7 @@ public sealed class LedgerService
 
         try
         {
-            await _journal.InsertAccountAsync(conn, tx, id, code, name, kind, currency, ct);
+            await _journal.InsertAccountAsync(conn, tx, id, workspaceId, code, name, kind, currency, ct);
             await _journal.InsertBalanceRowAsync(conn, tx, id, currency, ct);
 
             await tx.CommitAsync(ct);
@@ -59,15 +63,20 @@ public sealed class LedgerService
         }
     }
 
-    public async Task<Money?> GetBalanceAsync(Guid accountId, CancellationToken ct = default)
+    public async Task<Money?> GetBalanceAsync(
+        Guid workspaceId, Guid accountId, CancellationToken ct = default)
     {
         await using var conn = await _db.OpenAsync(ct);
+
+        if (!await _queries.AccountInWorkspaceAsync(conn, workspaceId, accountId, ct))
+            return null;
+
         var stored = await _journal.ReadStoredBalanceAsync(conn, null, accountId, ct);
         return stored?.Balance;
     }
 
     public async Task<EntryResult> PostEntryAsync(
-        string idempotencyKey, string description, DateTimeOffset occurredAt,
+        Guid workspaceId, string idempotencyKey, string description, DateTimeOffset occurredAt,
         IReadOnlyCollection<NewEntryLine> lines, CancellationToken ct = default)
     {
         if (lines.Count < 2)
@@ -78,6 +87,12 @@ public sealed class LedgerService
         try
         {
             await using var conn = await _db.OpenAsync(ct);
+
+            var accountIds = lines.Select(l => l.AccountId).Distinct().ToArray();
+
+            if (!await _queries.AllAccountsInWorkspaceAsync(conn, workspaceId, accountIds, ct))
+                throw new AccountNotFoundException("one or more accounts are not in this workspace");
+
             await using var tx = await conn.BeginTransactionAsync(ct);
 
             await _journal.InsertEntryAsync(
@@ -97,10 +112,11 @@ public sealed class LedgerService
         }
     }
 
-    public async Task<IReadOnlyList<BalanceDrift>> ReconcileAsync(CancellationToken ct = default)
+    public async Task<IReadOnlyList<BalanceDrift>> ReconcileAsync(
+        Guid workspaceId, CancellationToken ct = default)
     {
         await using var conn = await _db.OpenAsync(ct);
-        var drift = await _journal.FindDriftAsync(conn, ct);
+        var drift = await _journal.FindDriftAsync(conn, workspaceId, ct);
 
         if (drift.Count > 0)
             _logger.LogError("Reconciliation found {DriftCount} accounts out of balance", drift.Count);

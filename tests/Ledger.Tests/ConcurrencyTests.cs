@@ -1,6 +1,7 @@
 ﻿using System.Diagnostics;
 using Ledger.Api;
 using Ledger.Api.Services;
+using Ledger.Api.Workspaces;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -9,6 +10,8 @@ namespace Ledger.Tests;
 [Collection(nameof(PostgresCollection))]
 public class ConcurrencyTests
 {
+    private static readonly Guid Demo = WellKnownWorkspaces.Demo;
+
     private readonly LedgerService _ledger;
     private readonly TransferService _transfers;
     private readonly ITestOutputHelper _output;
@@ -32,7 +35,7 @@ public class ConcurrencyTests
             try
             {
                 await _transfers.TransferAsync(
-                    strategy, source, sink, new Money(200, "USD"), Guid.NewGuid().ToString());
+                    strategy, Demo, source, sink, new Money(200, "USD"), Guid.NewGuid().ToString());
                 return true;
             }
             catch (InsufficientFundsException)
@@ -76,7 +79,7 @@ public class ConcurrencyTests
                 try
                 {
                     await _transfers.TransferAsync(
-                        strategy, source, sink, new Money(1, "USD"), Guid.NewGuid().ToString(), token);
+                        strategy, Demo, source, sink, new Money(1, "USD"), Guid.NewGuid().ToString(), token);
                     Interlocked.Increment(ref succeeded);
                 }
                 catch (SerializationExhaustedException)
@@ -100,18 +103,18 @@ public class ConcurrencyTests
         Assert.Equal(transfers - succeeded, await BalanceOf(source));
         Assert.Equal((long)succeeded, await BalanceOf(sink));
 
-        var drift = await _ledger.ReconcileAsync();
+        var drift = await _ledger.ReconcileAsync(Demo);
         Assert.DoesNotContain(drift, d => d.AccountId == source || d.AccountId == sink);
     }
 
     private async Task<(Guid Source, Guid Sink)> FundedPairAsync(long amount)
     {
-        var source = await _ledger.CreateAccountAsync(Code("source"), "Source", "asset", "USD");
-        var sink = await _ledger.CreateAccountAsync(Code("sink"), "Sink", "asset", "USD");
-        var opening = await _ledger.CreateAccountAsync(Code("opening"), "Opening", "equity", "USD");
+        var source = await _ledger.CreateAccountAsync(Demo, Code("source"), "Source", "asset", "USD");
+        var sink = await _ledger.CreateAccountAsync(Demo, Code("sink"), "Sink", "asset", "USD");
+        var opening = await _ledger.CreateAccountAsync(Demo, Code("opening"), "Opening", "equity", "USD");
 
         await _ledger.PostEntryAsync(
-            Guid.NewGuid().ToString(), "opening balance", DateTimeOffset.UtcNow,
+            Demo, Guid.NewGuid().ToString(), "opening balance", DateTimeOffset.UtcNow,
             new[]
             {
                 new NewEntryLine(source,  new Money( amount, "USD")),
@@ -121,7 +124,8 @@ public class ConcurrencyTests
         return (source, sink);
     }
 
-    private async Task<long> BalanceOf(Guid id) => (await _ledger.GetBalanceAsync(id))!.AmountMinor;
+    private async Task<long> BalanceOf(Guid id) =>
+        (await _ledger.GetBalanceAsync(Demo, id))!.AmountMinor;
 
     private static string Code(string prefix) => $"{prefix}-{Guid.NewGuid():N}";
 }

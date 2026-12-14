@@ -46,7 +46,13 @@ public sealed class ApiKeyAuthenticationHandler : AuthenticationHandler<Authenti
             return AuthenticateResult.Fail("api key is not valid");
         }
 
-        var claims = new List<Claim> { new(ClaimTypes.Name, record.Name) };
+        var claims = new List<Claim>
+        {
+            new(ClaimTypes.Name, record.Name),
+            new(ApiKey.WorkspaceSlugClaim, record.WorkspaceSlug),
+            new(ApiKey.WorkspaceIdClaim, record.WorkspaceId.ToString())
+        };
+
         claims.AddRange(record.Scopes.Select(s => new Claim(ApiKey.ScopeClaim, s)));
 
         var identity = new ClaimsIdentity(claims, SchemeName);

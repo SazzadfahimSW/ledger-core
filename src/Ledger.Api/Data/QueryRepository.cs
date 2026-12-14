@@ -5,30 +5,54 @@ namespace Ledger.Api.Data;
 
 public sealed class QueryRepository
 {
-    public async Task<bool> AccountExistsAsync(
-        NpgsqlConnection conn, Guid accountId, CancellationToken ct)
+    public async Task<bool> AccountInWorkspaceAsync(
+        NpgsqlConnection conn, Guid workspaceId, Guid accountId, CancellationToken ct)
     {
-        const string sql = "select 1 from account where id = @id";
+        const string sql = "select 1 from account where id = @id and workspace_id = @workspaceId";
 
         await using var cmd = new NpgsqlCommand(sql, conn);
         cmd.Parameters.AddWithValue("id", accountId);
+        cmd.Parameters.AddWithValue("workspaceId", workspaceId);
 
         return await cmd.ExecuteScalarAsync(ct) is not null;
     }
 
+    public async Task<bool> AllAccountsInWorkspaceAsync(
+        NpgsqlConnection conn, Guid workspaceId, Guid[] accountIds, CancellationToken ct)
+    {
+        const string sql = """
+            select count(*)
+            from account
+            where workspace_id = @workspaceId and id = any(@ids)
+            """;
+
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        cmd.Parameters.AddWithValue("workspaceId", workspaceId);
+
+        cmd.Parameters.Add(new NpgsqlParameter(
+            "ids", NpgsqlDbType.Array | NpgsqlDbType.Uuid)
+        { Value = accountIds });
+
+        var found = (long)(await cmd.ExecuteScalarAsync(ct))!;
+
+        return found == accountIds.Distinct().Count();
+    }
+
     public async Task<List<AccountSummary>> ListAccountsAsync(
-        NpgsqlConnection conn, string? afterCode, int limit, CancellationToken ct)
+        NpgsqlConnection conn, Guid workspaceId, string? afterCode, int limit, CancellationToken ct)
     {
         const string sql = """
             select a.id, a.code, a.name, a.kind, a.currency, b.balance_minor
             from account a
             join account_balance b on b.account_id = a.id
-            where @afterCode is null or a.code > @afterCode
+            where a.workspace_id = @workspaceId
+              and (@afterCode is null or a.code > @afterCode)
             order by a.code
             limit @limit
             """;
 
         await using var cmd = new NpgsqlCommand(sql, conn);
+        cmd.Parameters.AddWithValue("workspaceId", workspaceId);
 
         cmd.Parameters.Add(new NpgsqlParameter("afterCode", NpgsqlDbType.Text)
         {

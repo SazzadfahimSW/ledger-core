@@ -5,15 +5,16 @@ namespace Ledger.Api.Data;
 public sealed class JournalRepository
 {
     public async Task InsertAccountAsync(
-        NpgsqlConnection conn, NpgsqlTransaction tx, Guid id,
+        NpgsqlConnection conn, NpgsqlTransaction tx, Guid id, Guid workspaceId,
         string code, string name, string kind, string currency, CancellationToken ct)
     {
         await using var cmd = new NpgsqlCommand(
             """
-            insert into account (id, code, name, kind, currency)
-            values (@id, @code, @name, @kind, @currency)
+            insert into account (id, workspace_id, code, name, kind, currency)
+            values (@id, @workspaceId, @code, @name, @kind, @currency)
             """, conn, tx);
         cmd.Parameters.AddWithValue("id", id);
+        cmd.Parameters.AddWithValue("workspaceId", workspaceId);
         cmd.Parameters.AddWithValue("code", code);
         cmd.Parameters.AddWithValue("name", name);
         cmd.Parameters.AddWithValue("kind", kind);
@@ -170,7 +171,7 @@ public sealed class JournalRepository
     }
 
     public async Task<IReadOnlyList<BalanceDrift>> FindDriftAsync(
-        NpgsqlConnection conn, CancellationToken ct)
+        NpgsqlConnection conn, Guid workspaceId, CancellationToken ct)
     {
         await using var cmd = new NpgsqlCommand(
             """
@@ -178,9 +179,11 @@ public sealed class JournalRepository
             from account a
             join account_balance b on b.account_id = a.id
             left join entry_line l on l.account_id = a.id
+            where a.workspace_id = @workspaceId
             group by a.id, b.balance_minor
             having b.balance_minor <> coalesce(sum(l.amount_minor), 0)
             """, conn);
+        cmd.Parameters.AddWithValue("workspaceId", workspaceId);
 
         var drift = new List<BalanceDrift>();
 

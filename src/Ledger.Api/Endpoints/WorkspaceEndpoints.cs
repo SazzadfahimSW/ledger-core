@@ -7,19 +7,15 @@ public static class WorkspaceEndpoints
 {
     public static void MapWorkspaces(this WebApplication app)
     {
-        var group = app.MapGroup("/workspaces").RequireAuthorization(Scopes.Read);
-
-        group.MapGet("", async (
+        app.MapGet("/workspaces", async (
             HttpContext http, LedgerDb db, WorkspaceRepository workspaces, CancellationToken ct) =>
         {
-            if (!TryGetUserId(http, out var userId))
+            if (!Guid.TryParse(http.User.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var userId))
                 return Results.Json(new { error = "workspaces are for signed-in users" }, statusCode: 403);
 
             await using var conn = await db.OpenAsync(ct);
             return Results.Ok(await workspaces.ListForUserAsync(conn, userId, ct));
-        });
+        })
+        .RequireAuthorization(Scopes.Read);
     }
-
-    internal static bool TryGetUserId(HttpContext http, out Guid userId) =>
-        Guid.TryParse(http.User.FindFirst(ClaimTypes.NameIdentifier)?.Value, out userId);
 }

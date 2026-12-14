@@ -7,6 +7,8 @@ public static class ApiKey
 {
     public const string Header = "X-API-Key";
     public const string ScopeClaim = "scope";
+    public const string WorkspaceSlugClaim = "workspace_slug";
+    public const string WorkspaceIdClaim = "workspace_id";
 
     private const string Prefix = "lk_";
 
@@ -30,4 +32,5 @@ public static class Scopes
     public static readonly string[] Public = [Read, Demo];
 }
 
-public sealed record ApiKeyRecord(string Name, string[] Scopes);
+public sealed record ApiKeyRecord(
+    string Name, string[] Scopes, Guid WorkspaceId, string WorkspaceSlug);

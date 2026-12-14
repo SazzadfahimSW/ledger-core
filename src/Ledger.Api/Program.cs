@@ -4,6 +4,7 @@ using Ledger.Api.Auth;
 using Ledger.Api.Data;
 using Ledger.Api.Endpoints;
 using Ledger.Api.Services;
+using Ledger.Api.Workspaces;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.RateLimiting;
 using Serilog;
@@ -42,6 +43,8 @@ builder.Services.AddProblemDetails();
 builder.Services.AddExceptionHandler<LedgerExceptionHandler>();
 builder.Services.AddHealthChecks().AddCheck<DatabaseHealthCheck>("database");
 builder.Services.AddSingleton<WorkspaceRepository>();
+builder.Services.AddSingleton<WorkspaceRepository>();
+builder.Services.AddSingleton<WorkspaceAccessResolver>();
 
 builder.Services.AddRateLimiter(options =>
 {
@@ -115,15 +118,16 @@ if (!string.IsNullOrWhiteSpace(bootstrapKey))
     await using var conn = await db.OpenAsync();
 
     await apiKeys.EnsureAsync(
-        conn, "bootstrap", ApiKey.Hash(bootstrapKey), Scopes.Full, CancellationToken.None);
+        conn, "bootstrap", ApiKey.Hash(bootstrapKey), Scopes.Full,
+        WellKnownWorkspaces.Demo, CancellationToken.None);
 
     Log.Information("Bootstrap api key is registered");
 }
 
 app.MapHealthChecks("/health");
 app.MapAuth();
-app.MapLedger(transferStrategy);
 app.MapWorkspaces();
+app.MapLedger(transferStrategy);
 
 app.Run();
 

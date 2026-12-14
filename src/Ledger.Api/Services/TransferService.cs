@@ -11,16 +11,19 @@ public sealed class TransferService
 
     private readonly LedgerDb _db;
     private readonly JournalRepository _journal;
+    private readonly QueryRepository _queries;
     private readonly IdempotencyReplay _replay;
     private readonly ILogger<TransferService> _logger;
     private long _serializationRetries;
     private long _versionConflicts;
 
     public TransferService(
-        LedgerDb db, JournalRepository journal, IdempotencyReplay replay, ILogger<TransferService> logger)
+        LedgerDb db, JournalRepository journal, QueryRepository queries,
+        IdempotencyReplay replay, ILogger<TransferService> logger)
     {
         _db = db;
         _journal = journal;
+        _queries = queries;
         _replay = replay;
         _logger = logger;
     }
@@ -28,16 +31,25 @@ public sealed class TransferService
     public long SerializationRetries => Interlocked.Read(ref _serializationRetries);
     public long VersionConflicts => Interlocked.Read(ref _versionConflicts);
 
-    public Task<EntryResult> TransferAsync(
-        TransferStrategy strategy, Guid from, Guid to, Money amount,
-        string idempotencyKey, CancellationToken ct = default) => strategy switch
+    public async Task<EntryResult> TransferAsync(
+        TransferStrategy strategy, Guid workspaceId, Guid from, Guid to, Money amount,
+        string idempotencyKey, CancellationToken ct = default)
+    {
+        await using (var conn = await _db.OpenAsync(ct))
+        {
+            if (!await _queries.AllAccountsInWorkspaceAsync(conn, workspaceId, [from, to], ct))
+                throw new AccountNotFoundException("one or both accounts are not in this workspace");
+        }
+
+        return await (strategy switch
         {
             TransferStrategy.Naive => NaiveAsync(from, to, amount, idempotencyKey, ct),
             TransferStrategy.RowLock => RowLockAsync(from, to, amount, idempotencyKey, ct),
             TransferStrategy.Serializable => SerializableAsync(from, to, amount, idempotencyKey, ct: ct),
             TransferStrategy.OptimisticBalance => OptimisticBalanceAsync(from, to, amount, idempotencyKey, ct: ct),
             _ => throw new ArgumentOutOfRangeException(nameof(strategy))
-        };
+        });
+    }
 
     public async Task<EntryResult> NaiveAsync(
         Guid from, Guid to, Money amount, string idempotencyKey, CancellationToken ct = default)

@@ -1,14 +1,12 @@
-﻿
-using Npgsql;
+﻿using Npgsql;
 
 namespace Ledger.Api.Data;
-
 
 public static class PostgresErrors
 {
     public static bool IsDuplicateAccountCode(PostgresException ex) =>
         ex.SqlState == PostgresErrorCodes.UniqueViolation
-        && ex.ConstraintName == "account_code_key";
+        && ex.ConstraintName == "account_workspace_code_key";
 
     public static bool IsDuplicateIdempotencyKey(PostgresException ex) =>
         ex.SqlState == PostgresErrorCodes.UniqueViolation

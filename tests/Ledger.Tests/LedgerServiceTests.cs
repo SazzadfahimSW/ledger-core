@@ -1,5 +1,6 @@
 ﻿using Ledger.Api;
 using Ledger.Api.Services;
+using Ledger.Api.Workspaces;
 using Xunit;
 
 namespace Ledger.Tests;
@@ -7,6 +8,8 @@ namespace Ledger.Tests;
 [Collection(nameof(PostgresCollection))]
 public class LedgerServiceTests
 {
+    private static readonly Guid Demo = WellKnownWorkspaces.Demo;
+
     private readonly LedgerService _ledger;
 
     public LedgerServiceTests(PostgresFixture db) =>
@@ -15,10 +18,10 @@ public class LedgerServiceTests
     [Fact]
     public async Task Posting_a_balanced_entry_moves_both_balances()
     {
-        var cash = await _ledger.CreateAccountAsync(Code("cash"), "Cash", "asset", "USD");
-        var revenue = await _ledger.CreateAccountAsync(Code("revenue"), "Revenue", "revenue", "USD");
+        var cash = await _ledger.CreateAccountAsync(Demo, Code("cash"), "Cash", "asset", "USD");
+        var revenue = await _ledger.CreateAccountAsync(Demo, Code("revenue"), "Revenue", "revenue", "USD");
 
-        await _ledger.PostEntryAsync(Guid.NewGuid().ToString(), "sale", DateTimeOffset.UtcNow, new[]
+        await _ledger.PostEntryAsync(Demo, Guid.NewGuid().ToString(), "sale", DateTimeOffset.UtcNow, new[]
         {
             new NewEntryLine(cash,    new Money( 2500, "USD")),
             new NewEntryLine(revenue, new Money(-2500, "USD"))
@@ -31,11 +34,11 @@ public class LedgerServiceTests
     [Fact]
     public async Task Posting_an_unbalanced_entry_throws()
     {
-        var cash = await _ledger.CreateAccountAsync(Code("cash"), "Cash", "asset", "USD");
-        var revenue = await _ledger.CreateAccountAsync(Code("revenue"), "Revenue", "revenue", "USD");
+        var cash = await _ledger.CreateAccountAsync(Demo, Code("cash"), "Cash", "asset", "USD");
+        var revenue = await _ledger.CreateAccountAsync(Demo, Code("revenue"), "Revenue", "revenue", "USD");
 
         await Assert.ThrowsAsync<UnbalancedEntryException>(() =>
-            _ledger.PostEntryAsync(Guid.NewGuid().ToString(), "bad", DateTimeOffset.UtcNow, new[]
+            _ledger.PostEntryAsync(Demo, Guid.NewGuid().ToString(), "bad", DateTimeOffset.UtcNow, new[]
             {
                 new NewEntryLine(cash,    new Money( 2500, "USD")),
                 new NewEntryLine(revenue, new Money(-2400, "USD"))
@@ -45,8 +48,8 @@ public class LedgerServiceTests
     [Fact]
     public async Task Retrying_with_the_same_key_replays_the_original_entry()
     {
-        var cash = await _ledger.CreateAccountAsync(Code("cash"), "Cash", "asset", "USD");
-        var revenue = await _ledger.CreateAccountAsync(Code("revenue"), "Revenue", "revenue", "USD");
+        var cash = await _ledger.CreateAccountAsync(Demo, Code("cash"), "Cash", "asset", "USD");
+        var revenue = await _ledger.CreateAccountAsync(Demo, Code("revenue"), "Revenue", "revenue", "USD");
         var key = Guid.NewGuid().ToString();
 
         var lines = new[]
@@ -55,8 +58,8 @@ public class LedgerServiceTests
             new NewEntryLine(revenue, new Money(-100, "USD"))
         };
 
-        var first = await _ledger.PostEntryAsync(key, "sale", DateTimeOffset.UtcNow, lines);
-        var second = await _ledger.PostEntryAsync(key, "sale", DateTimeOffset.UtcNow, lines);
+        var first = await _ledger.PostEntryAsync(Demo, key, "sale", DateTimeOffset.UtcNow, lines);
+        var second = await _ledger.PostEntryAsync(Demo, key, "sale", DateTimeOffset.UtcNow, lines);
 
         Assert.False(first.Replayed);
         Assert.True(second.Replayed);
@@ -67,18 +70,18 @@ public class LedgerServiceTests
     [Fact]
     public async Task Reusing_a_key_for_a_different_entry_throws()
     {
-        var cash = await _ledger.CreateAccountAsync(Code("cash"), "Cash", "asset", "USD");
-        var revenue = await _ledger.CreateAccountAsync(Code("revenue"), "Revenue", "revenue", "USD");
+        var cash = await _ledger.CreateAccountAsync(Demo, Code("cash"), "Cash", "asset", "USD");
+        var revenue = await _ledger.CreateAccountAsync(Demo, Code("revenue"), "Revenue", "revenue", "USD");
         var key = Guid.NewGuid().ToString();
 
-        await _ledger.PostEntryAsync(key, "sale", DateTimeOffset.UtcNow, new[]
+        await _ledger.PostEntryAsync(Demo, key, "sale", DateTimeOffset.UtcNow, new[]
         {
             new NewEntryLine(cash,    new Money( 100, "USD")),
             new NewEntryLine(revenue, new Money(-100, "USD"))
         });
 
         await Assert.ThrowsAsync<IdempotencyKeyReusedException>(() =>
-            _ledger.PostEntryAsync(key, "sale", DateTimeOffset.UtcNow, new[]
+            _ledger.PostEntryAsync(Demo, key, "sale", DateTimeOffset.UtcNow, new[]
             {
                 new NewEntryLine(cash,    new Money( 999, "USD")),
                 new NewEntryLine(revenue, new Money(-999, "USD"))
@@ -88,7 +91,7 @@ public class LedgerServiceTests
     [Fact]
     public async Task Balance_of_an_account_with_no_entries_is_zero()
     {
-        var account = await _ledger.CreateAccountAsync(Code("empty"), "Empty", "asset", "USD");
+        var account = await _ledger.CreateAccountAsync(Demo, Code("empty"), "Empty", "asset", "USD");
         Assert.Equal(0L, await BalanceOf(account));
     }
 
@@ -96,13 +99,14 @@ public class LedgerServiceTests
     public async Task Reusing_an_account_code_throws()
     {
         var code = Code("cash");
-        await _ledger.CreateAccountAsync(code, "Cash", "asset", "USD");
+        await _ledger.CreateAccountAsync(Demo, code, "Cash", "asset", "USD");
 
         await Assert.ThrowsAsync<DuplicateAccountException>(() =>
-            _ledger.CreateAccountAsync(code, "Cash again", "asset", "USD"));
+            _ledger.CreateAccountAsync(Demo, code, "Cash again", "asset", "USD"));
     }
 
-    private async Task<long> BalanceOf(Guid id) => (await _ledger.GetBalanceAsync(id))!.AmountMinor;
+    private async Task<long> BalanceOf(Guid id) =>
+        (await _ledger.GetBalanceAsync(Demo, id))!.AmountMinor;
 
     private static string Code(string prefix) => $"{prefix}-{Guid.NewGuid():N}";
 }
