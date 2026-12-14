@@ -1,5 +1,4 @@
-﻿
-using Ledger.Api.Auth;
+﻿using Ledger.Api.Auth;
 using Npgsql;
 using NpgsqlTypes;
 
@@ -8,7 +7,8 @@ namespace Ledger.Api.Data;
 public sealed class UserRepository
 {
     public async Task<bool> InsertUserAsync(
-        NpgsqlConnection conn, Guid id, string email, string passwordHash, CancellationToken ct)
+        NpgsqlConnection conn, NpgsqlTransaction? tx,
+        Guid id, string email, string passwordHash, CancellationToken ct)
     {
         const string sql = """
             insert into app_user (id, email, password_hash)
@@ -16,7 +16,7 @@ public sealed class UserRepository
             on conflict (email) do nothing
             """;
 
-        await using var cmd = new NpgsqlCommand(sql, conn);
+        await using var cmd = new NpgsqlCommand(sql, conn, tx);
         cmd.Parameters.AddWithValue("id", id);
         cmd.Parameters.AddWithValue("email", email);
         cmd.Parameters.AddWithValue("hash", passwordHash);
@@ -44,15 +44,15 @@ public sealed class UserRepository
     }
 
     public async Task InsertSessionAsync(
-        NpgsqlConnection conn, Guid userId, byte[] tokenHash,
-        DateTimeOffset expiresAt, CancellationToken ct)
+        NpgsqlConnection conn, NpgsqlTransaction? tx,
+        Guid userId, byte[] tokenHash, DateTimeOffset expiresAt, CancellationToken ct)
     {
         const string sql = """
             insert into user_session (id, user_id, token_hash, expires_at)
             values (@id, @userId, @hash, @expiresAt)
             """;
 
-        await using var cmd = new NpgsqlCommand(sql, conn);
+        await using var cmd = new NpgsqlCommand(sql, conn, tx);
         cmd.Parameters.AddWithValue("id", Guid.NewGuid());
         cmd.Parameters.AddWithValue("userId", userId);
         cmd.Parameters.Add(new NpgsqlParameter("hash", NpgsqlDbType.Bytea) { Value = tokenHash });

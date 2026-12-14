@@ -41,6 +41,7 @@ builder.Services.AddSingleton<AuthService>();
 builder.Services.AddProblemDetails();
 builder.Services.AddExceptionHandler<LedgerExceptionHandler>();
 builder.Services.AddHealthChecks().AddCheck<DatabaseHealthCheck>("database");
+builder.Services.AddSingleton<WorkspaceRepository>();
 
 builder.Services.AddRateLimiter(options =>
 {
@@ -68,12 +69,10 @@ builder.Services
     .AddScheme<AuthenticationSchemeOptions, SessionAuthenticationHandler>(
         SessionAuthenticationHandler.SchemeName, null);
 
-builder.Services.AddAuthorization(options =>
-{
-    options.AddPolicy(Scopes.Read, p => p.RequireClaim(ApiKey.ScopeClaim, Scopes.Read));
-    options.AddPolicy(Scopes.Write, p => p.RequireClaim(ApiKey.ScopeClaim, Scopes.Write));
-    options.AddPolicy(Scopes.Demo, p => p.RequireClaim(ApiKey.ScopeClaim, Scopes.Demo));
-});
+builder.Services.AddAuthorizationBuilder()
+    .AddPolicy(Scopes.Read, p => p.RequireClaim(ApiKey.ScopeClaim, Scopes.Read))
+    .AddPolicy(Scopes.Write, p => p.RequireClaim(ApiKey.ScopeClaim, Scopes.Write))
+    .AddPolicy(Scopes.Demo, p => p.RequireClaim(ApiKey.ScopeClaim, Scopes.Demo));
 
 var app = builder.Build();
 
@@ -124,6 +123,7 @@ if (!string.IsNullOrWhiteSpace(bootstrapKey))
 app.MapHealthChecks("/health");
 app.MapAuth();
 app.MapLedger(transferStrategy);
+app.MapWorkspaces();
 
 app.Run();
 

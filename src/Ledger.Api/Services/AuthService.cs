@@ -1,7 +1,9 @@
 ﻿using System.Text.RegularExpressions;
 using Ledger.Api.Auth;
 using Ledger.Api.Data;
+using Ledger.Api.Workspaces;
 using Microsoft.Extensions.Logging;
+using Npgsql;
 
 namespace Ledger.Api.Services;
 
@@ -13,16 +15,21 @@ public sealed partial class AuthService
 
     private readonly LedgerDb _db;
     private readonly UserRepository _users;
+    private readonly WorkspaceRepository _workspaces;
     private readonly ILogger<AuthService> _logger;
 
-    public AuthService(LedgerDb db, UserRepository users, ILogger<AuthService> logger)
+    public AuthService(
+        LedgerDb db, UserRepository users,
+        WorkspaceRepository workspaces, ILogger<AuthService> logger)
     {
         _db = db;
         _users = users;
+        _workspaces = workspaces;
         _logger = logger;
     }
 
-    public async Task<SignupResult> SignupAsync(string email, string password, CancellationToken ct = default)
+    public async Task<SignupResult> SignupAsync(
+        string email, string password, CancellationToken ct = default)
     {
         email = (email ?? string.Empty).Trim().ToLowerInvariant();
 
@@ -33,23 +40,35 @@ public sealed partial class AuthService
             return new SignupResult(SignupStatus.WeakPassword, Guid.Empty, null, null);
 
         var userId = Guid.NewGuid();
+        var token = SessionToken.Generate();
 
         await using var conn = await _db.OpenAsync(ct);
+        await using var tx = await conn.BeginTransactionAsync(ct);
 
         var inserted = await _users.InsertUserAsync(
-            conn, userId, email, PasswordHash.Create(password), ct);
+            conn, tx, userId, email, PasswordHash.Create(password), ct);
 
         if (!inserted)
+        {
+            await tx.RollbackAsync(ct);
             return new SignupResult(SignupStatus.EmailTaken, Guid.Empty, null, null);
+        }
 
-        var token = await IssueSessionAsync(conn, userId, ct);
+        await ProvisionWorkspacesAsync(conn, tx, userId, ct);
+
+        await _users.InsertSessionAsync(
+            conn, tx, userId, SessionToken.Hash(token),
+            DateTimeOffset.UtcNow.Add(SessionToken.Lifetime), ct);
+
+        await tx.CommitAsync(ct);
 
         _logger.LogInformation("Registered user {UserId}", userId);
 
         return new SignupResult(SignupStatus.Created, userId, email, token);
     }
 
-    public async Task<LoginResult> LoginAsync(string email, string password, CancellationToken ct = default)
+    public async Task<LoginResult> LoginAsync(
+        string email, string password, CancellationToken ct = default)
     {
         email = (email ?? string.Empty).Trim().ToLowerInvariant();
 
@@ -69,7 +88,11 @@ public sealed partial class AuthService
             return new LoginResult(LoginStatus.Invalid, Guid.Empty, null, null);
         }
 
-        var token = await IssueSessionAsync(conn, user.Id, ct);
+        var token = SessionToken.Generate();
+
+        await _users.InsertSessionAsync(
+            conn, null, user.Id, SessionToken.Hash(token),
+            DateTimeOffset.UtcNow.Add(SessionToken.Lifetime), ct);
 
         return new LoginResult(LoginStatus.Ok, user.Id, user.Email, token);
     }
@@ -80,16 +103,20 @@ public sealed partial class AuthService
         await _users.RevokeSessionAsync(conn, SessionToken.Hash(token), ct);
     }
 
-    private async Task<string> IssueSessionAsync(
-        Npgsql.NpgsqlConnection conn, Guid userId, CancellationToken ct)
+    private async Task ProvisionWorkspacesAsync(
+        NpgsqlConnection conn, NpgsqlTransaction tx, Guid userId, CancellationToken ct)
     {
-        var token = SessionToken.Generate();
+        var personalId = Guid.NewGuid();
+        var slug = "u-" + userId.ToString("N")[..12];
 
-        await _users.InsertSessionAsync(
-            conn, userId, SessionToken.Hash(token),
-            DateTimeOffset.UtcNow.Add(SessionToken.Lifetime), ct);
+        await _workspaces.InsertWorkspaceAsync(
+            conn, tx, personalId, slug, "Personal ledger", "personal", ct);
 
-        return token;
+        await _workspaces.AddMemberAsync(
+            conn, tx, personalId, userId, WorkspaceRoles.Owner, ct);
+
+        await _workspaces.AddMemberAsync(
+            conn, tx, WellKnownWorkspaces.Demo, userId, WorkspaceRoles.Viewer, ct);
     }
 
     [GeneratedRegex(@"^[^@\s]+@[^@\s.]+\.[^@\s]+$")]
