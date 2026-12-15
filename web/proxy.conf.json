@@ -1,0 +1,5 @@
+{
+  "/auth": { "target": "http://localhost:5119", "secure": false },
+  "/workspaces": { "target": "http://localhost:5119", "secure": false },
+  "/health": { "target": "http://localhost:5119", "secure": false }
+}

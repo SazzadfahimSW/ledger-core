@@ -1,0 +1,37 @@
+<div class="shell">
+  <div class="card">
+    <h1>ledger<span>-core</span></h1>
+    <p class="lede">A double-entry ledger with its invariants enforced in PostgreSQL.</p>
+
+    <form (ngSubmit)="submit()">
+      <label>
+        Email
+        <input type="email" name="email" autocomplete="email" required
+               [ngModel]="email()" (ngModelChange)="email.set($event)" />
+      </label>
+
+      <label>
+        Password
+        <input type="password" name="password" required
+               [attr.autocomplete]="mode() === 'login' ? 'current-password' : 'new-password'"
+               [ngModel]="password()" (ngModelChange)="password.set($event)" />
+      </label>
+
+      @if (mode() === 'signup') {
+        <p class="hint">At least 10 characters. You'll get your own workspace to post into.</p>
+      }
+
+      @if (error(); as message) {
+        <p class="error">{{ message }}</p>
+      }
+
+      <button type="submit" [disabled]="busy()">
+        {{ busy() ? 'Working…' : (mode() === 'login' ? 'Sign in' : 'Create account') }}
+      </button>
+    </form>
+
+    <button class="link" type="button" (click)="toggle()">
+      {{ mode() === 'login' ? 'Need an account?' : 'Already have one?' }}
+    </button>
+  </div>
+</div>

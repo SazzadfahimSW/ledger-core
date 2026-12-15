@@ -88,6 +88,8 @@ builder.Services.ConfigureHttpJsonOptions(options =>
 var app = builder.Build();
 
 app.UseExceptionHandler();
+app.UseDefaultFiles();
+app.UseStaticFiles();
 app.UseSerilogRequestLogging();
 
 app.Use(async (context, next) =>
@@ -137,6 +139,7 @@ app.MapAuth();
 app.MapWorkspaces();
 app.MapLedger(transferStrategy);
 app.MapDashboard();
+app.MapFallbackToFile("index.html");
 
 app.Run();
 
