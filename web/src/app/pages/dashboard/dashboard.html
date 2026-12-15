@@ -1,0 +1,105 @@
+<header class="bar">
+  <div class="brand">ledger<span>-core</span></div>
+
+  <select class="switcher" (change)="switchWorkspace($event)">
+    @for (workspace of session.workspaces(); track workspace.workspaceId) {
+      <option [value]="workspace.slug" [selected]="workspace.slug === session.current()?.slug">
+        {{ workspace.name }} · {{ workspace.role }}
+      </option>
+    }
+  </select>
+
+  <span class="spacer"></span>
+  <span class="who">{{ session.user()?.email }}</span>
+  <button class="ghost" type="button" (click)="signOut()">Sign out</button>
+</header>
+
+<main>
+  @if (error(); as message) {
+    <p class="error">{{ message }}</p>
+  }
+
+  @if (isEmpty() && session.canWrite()) {
+    <section class="card empty-state">
+      <h2>Nothing here yet</h2>
+      <p>Seed a chart of accounts and a couple of weeks of entries to see the ledger working.</p>
+      <button type="button" (click)="seed()" [disabled]="busy()">
+        {{ busy() ? 'Seeding…' : 'Seed this workspace' }}
+      </button>
+    </section>
+  }
+
+  <section class="tiles">
+    <div class="tile">
+      <span class="label">Accounts</span>
+      <strong class="num">{{ summary()?.accounts ?? 0 }}</strong>
+    </div>
+
+    <div class="tile">
+      <span class="label">Journal entries</span>
+      <strong class="num">{{ summary()?.entries ?? 0 }}</strong>
+    </div>
+
+    <div class="tile">
+      <span class="label">Total assets</span>
+      <strong class="num">{{ netAssets() | money }}</strong>
+    </div>
+
+    <div class="tile">
+      <span class="label">Reconciliation</span>
+      @if (balanced() === null) {
+        <strong class="muted">—</strong>
+      } @else if (balanced()) {
+        <strong class="good">Balanced</strong>
+      } @else {
+        <strong class="bad">Drift detected</strong>
+      }
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <h2>Activity</h2>
+      <span class="label">Debits posted, last 30 days</span>
+    </div>
+    <app-bar-chart [data]="activity()" />
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <h2>Accounts</h2>
+      @if (session.canWrite() && !isEmpty()) {
+        <button class="ghost" type="button" (click)="seed()" [disabled]="busy()">Re-seed</button>
+      }
+    </div>
+
+    @if (accounts().length) {
+      <table>
+        <thead>
+          <tr>
+            <th>Code</th>
+            <th>Name</th>
+            <th>Kind</th>
+            <th class="right">Balance</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (account of accounts(); track account.id) {
+            <tr>
+              <td class="num">{{ account.code }}</td>
+              <td>{{ account.name }}</td>
+              <td><span class="kind">{{ account.kind }}</span></td>
+              <td class="right num">{{ account.balanceMinor | money: account.currency }}</td>
+            </tr>
+          }
+        </tbody>
+      </table>
+
+      @if (cursor()) {
+        <button class="ghost more" type="button" (click)="loadMore()">Load more</button>
+      }
+    } @else if (!loading()) {
+      <p class="empty">No accounts in this workspace.</p>
+    }
+  </section>
+</main>
