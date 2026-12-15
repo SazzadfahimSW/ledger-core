@@ -439,6 +439,72 @@ public class ApiTests : IDisposable
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
     }
 
+    [Fact]
+    public async Task Seeding_a_workspace_fills_the_summary()
+    {
+        using var client = _factory.CreateSecureClient();
+
+        await client.PostAsJsonAsync("/auth/signup",
+            new { email = $"user-{Guid.NewGuid():N}@example.com", password = "correct-horse-battery" });
+
+        var workspaces = await client.GetFromJsonAsync<List<WorkspaceResponse>>("/workspaces");
+        var personal = workspaces!.Single(w => w.Kind == "personal");
+
+        var seed = await client.PostAsJsonAsync($"/workspaces/{personal.Slug}/demo/seed", new { });
+        Assert.Equal(HttpStatusCode.OK, seed.StatusCode);
+
+        var summary = await client.GetFromJsonAsync<SummaryResponse>(
+            $"/workspaces/{personal.Slug}/summary");
+
+        Assert.NotNull(summary);
+        Assert.Equal(5, summary!.Accounts);
+        Assert.True(summary.Entries > 1);
+    }
+
+    [Fact]
+    public async Task Activity_returns_more_than_one_day()
+    {
+        using var client = _factory.CreateSecureClient();
+
+        await client.PostAsJsonAsync("/auth/signup",
+            new { email = $"user-{Guid.NewGuid():N}@example.com", password = "correct-horse-battery" });
+
+        var workspaces = await client.GetFromJsonAsync<List<WorkspaceResponse>>("/workspaces");
+        var personal = workspaces!.Single(w => w.Kind == "personal");
+
+        await client.PostAsJsonAsync($"/workspaces/{personal.Slug}/demo/seed", new { });
+
+        var activity = await client.GetFromJsonAsync<List<ActivityResponse>>(
+            $"/workspaces/{personal.Slug}/activity?days=30");
+
+        Assert.NotNull(activity);
+        Assert.True(activity!.Count > 1);
+    }
+
+    [Fact]
+    public async Task The_contention_demo_conserves_money()
+    {
+        using var client = _factory.CreateSecureClient();
+
+        await client.PostAsJsonAsync("/auth/signup",
+            new { email = $"user-{Guid.NewGuid():N}@example.com", password = "correct-horse-battery" });
+
+        var workspaces = await client.GetFromJsonAsync<List<WorkspaceResponse>>("/workspaces");
+        var personal = workspaces!.Single(w => w.Kind == "personal");
+
+        await client.PostAsJsonAsync($"/workspaces/{personal.Slug}/demo/seed", new { });
+
+        var response = await client.PostAsJsonAsync($"/workspaces/{personal.Slug}/demo/contention",
+            new { strategy = "RowLock", transfers = 40, concurrency = 10 });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var result = await response.Content.ReadFromJsonAsync<ContentionResponse>();
+
+        Assert.NotNull(result);
+        Assert.Equal(40, result!.Succeeded + result.Refused + result.GaveUp);
+        Assert.True(result.SourceBalanceMinor >= 0);
+    }
     private static string Code(string prefix) => $"{prefix}-{Guid.NewGuid():N}";
 
     private Task<HttpResponseMessage> CreateAccountAsync(string code, string kind) =>
@@ -524,4 +590,10 @@ public class ApiTests : IDisposable
     private sealed record EntryResponse(Guid Id, bool Replayed);
     private sealed record BalanceResponse(Guid AccountId, long BalanceMinor, string Currency);
     private sealed record WorkspaceResponse(Guid WorkspaceId, string Slug, string Name, string Kind, string Role);
+    private sealed record SummaryResponse(int Accounts, int Entries);
+    private sealed record ActivityResponse(DateTimeOffset Day, int Entries, long VolumeMinor);
+    private sealed record ContentionResponse(
+        string Strategy, int Attempted, int Succeeded, int Refused, int GaveUp,
+        long ElapsedMs, long SerializationRetries, long VersionConflicts,
+        long SourceBalanceMinor, long SinkBalanceMinor);
 }

@@ -10,6 +10,7 @@ using Microsoft.AspNetCore.RateLimiting;
 using Serilog;
 using Serilog.Context;
 using Serilog.Events;
+using System.Text.Json.Serialization;
 
 Log.Logger = new LoggerConfiguration()
     .MinimumLevel.Information()
@@ -45,6 +46,8 @@ builder.Services.AddHealthChecks().AddCheck<DatabaseHealthCheck>("database");
 builder.Services.AddSingleton<WorkspaceRepository>();
 builder.Services.AddSingleton<WorkspaceRepository>();
 builder.Services.AddSingleton<WorkspaceAccessResolver>();
+builder.Services.AddSingleton<DashboardRepository>();
+builder.Services.AddSingleton<DemoService>();
 
 builder.Services.AddRateLimiter(options =>
 {
@@ -76,6 +79,11 @@ builder.Services.AddAuthorizationBuilder()
     .AddPolicy(Scopes.Read, p => p.RequireClaim(ApiKey.ScopeClaim, Scopes.Read))
     .AddPolicy(Scopes.Write, p => p.RequireClaim(ApiKey.ScopeClaim, Scopes.Write))
     .AddPolicy(Scopes.Demo, p => p.RequireClaim(ApiKey.ScopeClaim, Scopes.Demo));
+
+builder.Services.ConfigureHttpJsonOptions(options =>
+{
+    options.SerializerOptions.Converters.Add(new JsonStringEnumConverter());
+});
 
 var app = builder.Build();
 
@@ -128,6 +136,7 @@ app.MapHealthChecks("/health");
 app.MapAuth();
 app.MapWorkspaces();
 app.MapLedger(transferStrategy);
+app.MapDashboard();
 
 app.Run();
 

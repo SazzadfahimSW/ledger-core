@@ -1,4 +1,6 @@
-﻿namespace Ledger.Api;
+﻿using Ledger.Api.Services;
+
+namespace Ledger.Api;
 
 public sealed record CreateAccountRequest(string Code, string Name, string Kind, string Currency);
 
@@ -20,3 +22,6 @@ public sealed record TransferRequest(
 public sealed record SignupRequest(string Email, string Password);
 
 public sealed record LoginRequest(string Email, string Password);
+
+public sealed record ContentionRequest(
+    TransferStrategy Strategy, int Transfers, int Concurrency);
