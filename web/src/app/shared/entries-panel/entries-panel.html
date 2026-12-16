@@ -1,0 +1,37 @@
+<section class="card">
+  <div class="card-head">
+    <h2>{{ account().code }} — {{ account().name }}</h2>
+    <button class="close" type="button" (click)="closed.emit()">Close</button>
+  </div>
+
+  @if (entries().length) {
+    <table>
+      <thead>
+        <tr>
+          <th>Date</th>
+          <th>Description</th>
+          <th class="right">Amount</th>
+        </tr>
+      </thead>
+      <tbody>
+        @for (line of entries(); track line.entryId) {
+          <tr>
+            <td class="num">{{ line.occurredAt | date: 'd MMM yyyy, HH:mm' }}</td>
+            <td>{{ line.description }}</td>
+            <td class="right num" [class.bad]="line.amountMinor < 0">
+              {{ line.amountMinor | money: line.currency }}
+            </td>
+          </tr>
+        }
+      </tbody>
+    </table>
+
+    @if (cursor()) {
+      <button class="ghost" style="margin-top: 1rem" type="button" (click)="loadMore()">
+        Load more
+      </button>
+    }
+  } @else if (!loading()) {
+    <p class="empty">No entries touch this account yet.</p>
+  }
+</section>

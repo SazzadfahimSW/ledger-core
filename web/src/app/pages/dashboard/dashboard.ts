@@ -6,10 +6,13 @@ import { Session } from '../../core/session';
 import { Account, DailyActivity, Summary } from '../../core/models';
 import { MoneyPipe } from '../../shared/money.pipe';
 import { BarChart } from '../../shared/bar-chart/bar-chart';
+import { TransferPanel } from '../../shared/transfer-panel/transfer-panel';
+import { EntriesPanel } from '../../shared/entries-panel/entries-panel';
+import { ContentionPanel } from '../../shared/contention-panel/contention-panel';
 
 @Component({
   selector: 'app-dashboard',
-  imports: [MoneyPipe, BarChart],
+  imports: [MoneyPipe, BarChart, TransferPanel, EntriesPanel, ContentionPanel],
   templateUrl: './dashboard.html',
   styleUrl: './dashboard.css'
 })
@@ -24,6 +27,7 @@ export class Dashboard {
   readonly accounts = signal<Account[]>([]);
   readonly cursor = signal<string | null>(null);
   readonly balanced = signal<boolean | null>(null);
+  readonly selected = signal<Account | null>(null);
   readonly loading = signal(false);
   readonly busy = signal(false);
   readonly error = signal<string | null>(null);
@@ -59,11 +63,19 @@ export class Dashboard {
       this.accounts.set(accounts.items);
       this.cursor.set(accounts.nextCursor);
       this.balanced.set(reconciliation.balanced);
+
+      const open = this.selected();
+      if (open) this.selected.set(accounts.items.find(a => a.id === open.id) ?? null);
     } catch {
       this.error.set('Could not load this workspace.');
     } finally {
       this.loading.set(false);
     }
+  }
+
+  async refresh(): Promise<void> {
+    const slug = this.session.current()?.slug;
+    if (slug) await this.load(slug);
   }
 
   async loadMore(): Promise<void> {
@@ -91,7 +103,12 @@ export class Dashboard {
     }
   }
 
+  select(account: Account): void {
+    this.selected.update(current => (current?.id === account.id ? null : account));
+  }
+
   switchWorkspace(event: Event): void {
+    this.selected.set(null);
     this.session.select((event.target as HTMLSelectElement).value);
   }
 

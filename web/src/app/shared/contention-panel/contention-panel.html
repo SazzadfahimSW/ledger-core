@@ -1,0 +1,92 @@
+<section class="card">
+  <div class="card-head">
+    <h2>Concurrency</h2>
+    <span class="label">Many transfers at once, out of one account</span>
+  </div>
+
+  <p class="empty" style="margin-top: 0">
+    Every run fires the requested number of transfers in parallel out of <code>cash</code>.
+    Whatever the strategy, the source balance must never go negative and nothing may be lost —
+    the strategies differ in how they pay for that.
+  </p>
+
+  @if (!canWrite()) {
+    <p class="empty">You have read-only access to this workspace.</p>
+  } @else {
+    <form (ngSubmit)="run()">
+      <label class="field">
+        <span>Strategy</span>
+        <select (change)="setStrategy($event)">
+          @for (option of strategies; track option) {
+            <option [value]="option" [selected]="option === strategy()">{{ option }}</option>
+          }
+        </select>
+      </label>
+
+      <label class="field">
+        <span>Transfers</span>
+        <input type="number" min="1" max="100" style="width: 6rem"
+               [value]="transfers()" (input)="setTransfers($event)" />
+      </label>
+
+      <label class="field">
+        <span>Concurrency</span>
+        <input type="number" min="1" max="20" style="width: 6rem"
+               [value]="concurrency()" (input)="setConcurrency($event)" />
+      </label>
+
+      <button class="primary" type="submit" [disabled]="busy()">
+        {{ busy() ? 'Running…' : 'Run' }}
+      </button>
+    </form>
+
+    @if (error(); as message) {
+      <p class="error" style="margin-top: 1rem">{{ message }}</p>
+    }
+
+    @if (result(); as run) {
+      <div class="grid">
+        <div class="stat">
+          <span class="label">Succeeded</span>
+          <strong class="good num">{{ run.succeeded }}</strong>
+        </div>
+        <div class="stat">
+          <span class="label">Refused</span>
+          <strong class="num">{{ run.refused }}</strong>
+        </div>
+        <div class="stat">
+          <span class="label">Gave up</span>
+          <strong class="num" [class.warn]="run.gaveUp > 0">{{ run.gaveUp }}</strong>
+        </div>
+        <div class="stat">
+          <span class="label">Elapsed</span>
+          <strong class="num">{{ run.elapsedMs }} ms</strong>
+        </div>
+        <div class="stat">
+          <span class="label">Retries</span>
+          <strong class="num">{{ run.serializationRetries }}</strong>
+        </div>
+        <div class="stat">
+          <span class="label">Version conflicts</span>
+          <strong class="num">{{ run.versionConflicts }}</strong>
+        </div>
+        <div class="stat">
+          <span class="label">Source left</span>
+          <strong class="num" [class.bad]="run.sourceBalanceMinor < 0">
+            {{ run.sourceBalanceMinor | money }}
+          </strong>
+        </div>
+        <div class="stat">
+          <span class="label">Destination</span>
+          <strong class="num">{{ run.sinkBalanceMinor | money }}</strong>
+        </div>
+      </div>
+
+      <p class="empty" style="margin-bottom: 0">
+        Run the same numbers against each strategy and compare retries and elapsed time.
+        <strong>Naive</strong> is the control: it checks the balance outside the transaction,
+        so it is the one that can overdraw.
+      </p>
+    }
+  }
+</section>

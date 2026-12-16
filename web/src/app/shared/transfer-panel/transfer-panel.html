@@ -1,0 +1,72 @@
+<section class="card">
+  <div class="card-head">
+    <h2>Move money</h2>
+    <span class="label">Row-level locking, idempotent on retry</span>
+  </div>
+
+  @if (!canWrite()) {
+    <p class="empty">You have read-only access to this workspace.</p>
+  } @else if (accounts().length < 2) {
+    <p class="empty">Seed the workspace first — a transfer needs two accounts.</p>
+  } @else {
+    <form (ngSubmit)="send(false)">
+      <label class="field">
+        <span>From</span>
+        <select (change)="pick('from', $event)">
+          <option value="">Choose…</option>
+          @for (account of accounts(); track account.id) {
+            <option [value]="account.id">
+              {{ account.code }} — {{ account.balanceMinor | money: account.currency }}
+            </option>
+          }
+        </select>
+      </label>
+
+      <label class="field">
+        <span>To</span>
+        <select (change)="pick('to', $event)">
+          <option value="">Choose…</option>
+          @for (account of accounts(); track account.id) {
+            <option [value]="account.id">{{ account.code }}</option>
+          }
+        </select>
+      </label>
+
+      <label class="field">
+        <span>Amount</span>
+        <input type="number" step="0.01" min="0.01" style="width: 7rem"
+               [value]="amount()" (input)="setAmount($event)" />
+      </label>
+
+      <button class="primary" type="submit" [disabled]="busy()">
+        {{ busy() ? 'Posting…' : 'Transfer' }}
+      </button>
+    </form>
+
+    @if (error(); as message) {
+      <p class="error" style="margin-top: 1rem">{{ message }}</p>
+    }
+
+    @if (outcome(); as result) {
+      <div class="outcome">
+        @if (result.replayed) {
+          <strong class="warn">Replayed — no second entry was written.</strong>
+        } @else {
+          <strong class="good">Posted entry.</strong>
+        }
+        <code>{{ result.id }}</code>
+
+        <div>
+          <button class="ghost" type="button" [disabled]="busy()" (click)="send(true)">
+            Send the same request again
+          </button>
+        </div>
+
+        <span class="empty">
+          Retrying with the same idempotency key returns the original entry rather than moving
+          the money twice.
+        </span>
+      </div>
+    }
+  }
+</section>

@@ -1,7 +1,7 @@
 <header class="bar">
   <div class="brand">ledger<span>-core</span></div>
 
-  <select class="switcher" (change)="switchWorkspace($event)">
+  <select class="ghost" (change)="switchWorkspace($event)">
     @for (workspace of session.workspaces(); track workspace.workspaceId) {
       <option [value]="workspace.slug" [selected]="workspace.slug === session.current()?.slug">
         {{ workspace.name }} · {{ workspace.role }}
@@ -23,7 +23,7 @@
     <section class="card empty-state">
       <h2>Nothing here yet</h2>
       <p>Seed a chart of accounts and a couple of weeks of entries to see the ledger working.</p>
-      <button type="button" (click)="seed()" [disabled]="busy()">
+      <button class="primary" type="button" (click)="seed()" [disabled]="busy()">
         {{ busy() ? 'Seeding…' : 'Seed this workspace' }}
       </button>
     </section>
@@ -65,6 +65,12 @@
     <app-bar-chart [data]="activity()" />
   </section>
 
+  <app-transfer-panel
+    [slug]="session.current()!.slug"
+    [accounts]="accounts()"
+    [canWrite]="session.canWrite()"
+    (posted)="refresh()" />
+
   <section class="card">
     <div class="card-head">
       <h2>Accounts</h2>
@@ -85,7 +91,7 @@
         </thead>
         <tbody>
           @for (account of accounts(); track account.id) {
-            <tr>
+            <tr class="row" [class.active]="selected()?.id === account.id" (click)="select(account)">
               <td class="num">{{ account.code }}</td>
               <td>{{ account.name }}</td>
               <td><span class="kind">{{ account.kind }}</span></td>
@@ -102,4 +108,16 @@
       <p class="empty">No accounts in this workspace.</p>
     }
   </section>
+
+  @if (selected(); as account) {
+    <app-entries-panel
+      [slug]="session.current()!.slug"
+      [account]="account"
+      (closed)="selected.set(null)" />
+  }
+
+  <app-contention-panel
+    [slug]="session.current()!.slug"
+    [canWrite]="session.canWrite()"
+    (finished)="refresh()" />
 </main>
