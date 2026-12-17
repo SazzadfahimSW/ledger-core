@@ -2,14 +2,14 @@
 
 [![CI](https://github.com/SazzadfahimSW/ledger-core/actions/workflows/ci.yml/badge.svg)](https://github.com/SazzadfahimSW/ledger-core/actions/workflows/ci.yml)
 
-**Live: https://ledger-core-3b66.onrender.com** — sign up and you get your own workspace to post into.
+**Live: https://ledger-core-3b66.onrender.com.** Sign up to get your own workspace.
 
 ![The ledger-core console running the Naive strategy, overdrawn by $900](docs/dashboard.png)
 
-A double-entry ledger service where correctness is enforced by PostgreSQL rather than
-trusted to application code, with an Angular console on top that makes the parts you
-would otherwise have to take on faith — idempotent retries, concurrent overdraft
-protection, journal-versus-balance reconciliation — things you can click.
+A double-entry ledger service where PostgreSQL, not application code, enforces
+correctness. The Angular console lets you try the tricky parts yourself: retry a request
+safely, race transfers against an overdraft, and reconcile the journal against stored
+balances.
 
 Built with .NET 11, PostgreSQL 17, Angular and raw ADO.NET. No ORM: every query is SQL
 you can read.
@@ -27,7 +27,7 @@ anything else.
 | 1 | Every journal entry sums to zero, per currency | Deferred constraint trigger (`assert_entry_balanced`) |
 | 2 | Posted entries and lines are never edited or deleted | `before update or delete` triggers |
 | 3 | A line can never carry a currency its account does not hold | Composite foreign key `(account_id, currency)` |
-| 4 | Materialised balances equal the sum of the journal | Maintained in-transaction, provable via `/reconciliation` |
+| 4 | Materialized balances equal the sum of the journal | Maintained in-transaction, provable via `/reconciliation` |
 | 5 | A retried write never posts twice | Unique idempotency key plus a SHA-256 request fingerprint |
 | 6 | A request can only touch accounts inside its own workspace | Checked before every entry and transfer |
 
@@ -37,23 +37,23 @@ runs at commit, which is the first moment the question can be asked.
 
 ## Design notes
 
-**Money is an integer.** Amounts are signed `bigint` minor units — cents, not dollars.
+**Money is an integer.** Amounts are signed `bigint` minor units: cents, not dollars.
 `Money` is a record *class*, not a struct, so there is no `default(Money)` that bypasses
 the constructor's currency validation. Debits are positive, credits negative; an entry
 balances when its lines sum to zero. The only division by 100 in the whole system is in
 one Angular pipe, at the last possible moment.
 
-**Balances are materialised, and that made writes slower.** `account_balance` is updated
+**Balances are materialized, and that made writes slower.** `account_balance` is updated
 inside the same transaction as the entry. Recomputing from the journal on every read is
 correct but gets slower with history; a stored balance is O(1) to read and can drift, so
 `/reconciliation` recomputes from the journal and reports any account where the two
-disagree. The honest cost: in a write-heavy benchmark it took throughput from 133/s to
+disagree. The cost: in a write-heavy benchmark, throughput dropped from 133/s to
 105/s. It buys read performance that this benchmark doesn't measure.
 
 **Idempotency is a fingerprint, not just a key.** Each entry stores the SHA-256 of its
 description and lines. A retry with the same key and the same content replays the
-original entry and returns 200. The same key with *different* content returns 409 — that
-is a client bug, not a retry. `occurredAt` is deliberately excluded from the fingerprint,
+original entry and returns 200. The same key with *different* content returns 409, because
+that is a client bug, not a retry. `occurredAt` is deliberately excluded from the fingerprint,
 since a retry naturally carries a later timestamp.
 
 **Pagination is keyset, not offset.** On an append-only journal, `offset` both drifts
@@ -61,9 +61,9 @@ since a retry naturally carries a later timestamp.
 are opaque and versioned, and the entry cursor is a composite of `(occurred_at, entry_id)`
 because timestamps tie, and a tie at a page boundary either duplicates or skips a row.
 
-`entry_line.occurred_at` is denormalised from its entry so one index serves the account
+`entry_line.occurred_at` is denormalized from its entry so one index serves the account
 filter and the time sort together. A `before insert` trigger writes it and the table is
-append-only, so the copy cannot drift — the application has no way to set it.
+append-only, so the copy cannot drift. The application has no way to set it.
 
 **Two ways to authenticate, one way to authorize.** An `X-API-Key` header means a machine
 client; no header means a browser with a session cookie. A policy scheme picks the handler
@@ -74,51 +74,51 @@ persist data-protection keys and every deploy would otherwise sign everyone out.
 Passwords use PBKDF2-HMAC-SHA512 at 210,000 iterations, and an unknown email still runs a
 dummy verification so login timing does not reveal which addresses are registered. Argon2id
 would be better and needs a third-party package; the trade-off is recorded in
-[docs/decisions.md](docs/decisions.md). API keys are hashed with plain SHA-256 on purpose —
+[docs/decisions.md](docs/decisions.md). API keys are hashed with plain SHA-256 on purpose:
 they are 256 bits of CSPRNG output, so there is no dictionary for a slow hash to defend
 against.
 
 **Workspaces carry the authorization model.** Every user gets a personal workspace on
 signup plus viewer access to a shared one, so a public instance can let people write
 without letting them write on each other. Account codes are unique per workspace rather
-than globally, and a workspace you are not a member of returns 404 rather than 403 — the
+than globally, and a workspace you are not a member of returns 404 rather than 403, so the
 API cannot be used to enumerate what exists.
 
 ## Concurrency
 
 The hard case: many transfers out of one account at once, where each checks the balance
-before deciding. Four strategies were implemented and measured against the same race —
+before deciding. Four strategies were implemented and measured against the same race:
 200 transfers, 20-way concurrency, one source account, on a 4-core laptop.
 
 | Strategy | Throughput | Retries / conflicts | Gave up | Overdraws? |
 |---|---|---|---|---|
-| `Naive` | — | — | — | **Yes** — reads the balance outside the transaction |
+| `Naive` | — | — | — | **Yes**, it reads the balance outside the transaction |
 | `RowLock` | 78/s | 0 | 0 | No |
 | `OptimisticBalance` | 44/s | 727 version conflicts | 3 | No |
 | `Serializable` | 42/s | 845 serialization retries | 1 | No |
 
-The console runs a smaller version of the same race — 40 transfers of $100 against a
+The console runs a smaller version of the same race: 40 transfers of $100 against a
 balance that only covers 24 of them. The three safe strategies each commit 24, refuse 16
 and stop at exactly $0.00. `Naive` commits 33 and ends $900 overdrawn.
 
-`RowLock` ships, configurable via `Ledger:TransferStrategy`. `Naive` is kept as the
-control: it is the version that looks right and loses money, and the test proving it
-fails is more convincing than the three that pass.
+`RowLock` ships, configurable via `Ledger:TransferStrategy`. `Naive` stays as the
+control. It looks right and still loses money, and its failing test shows the problem
+better than the passing ones.
 
 The throughput test asserts consistency rather than success. Under this much contention
 some transfers legitimately exhaust their retry budget and return 503; what must hold is
 that every attempt either committed or gave up, that no money was created or destroyed,
 and that the source never went negative.
 
-Two measurements that contradicted a prediction, kept because they did:
+Two results that went against what I expected:
 
 - Making the balance read a single-row primary-key lookup was expected to collapse the
   serializable retry count. It barely moved. SSI conflicts on the data being written, not
   on the index range being read.
 - Adding a workspace membership check before each transfer cost more than the one query
   it adds. A longer transaction widens the window for conflicts, and more conflicts mean
-  more retries, which lengthen things further — the optimistic and serializable strategies
-  roughly doubled their counters while row locking, which serialises up front, did not.
+  more retries, which lengthen things further. The optimistic and serializable strategies
+  roughly doubled their counters, while row locking, which serializes up front, did not.
 
 ## Running it
 
@@ -149,7 +149,7 @@ Local configuration goes in `src/Ledger.Api/appsettings.Development.json`, which
 gitignored. Copy `appsettings.Development.example.json` and fill in your connection
 string and a bootstrap API key.
 
-**Tests** need Docker running — they start a real PostgreSQL via Testcontainers rather
+**Tests** need Docker running. They start a real PostgreSQL via Testcontainers rather
 than mocking the database, which is the only way to test triggers and isolation levels:
 
 ```
@@ -189,15 +189,15 @@ content is 409, and exhausted serialization retries is 503.
 
 ## Where to look first
 
-- `db/migrations/0001_initial_schema.sql` — the triggers that do the enforcing
-- `src/Ledger.Api/Services/TransferService.cs` — the four concurrency strategies
-- `tests/Ledger.Tests/ConcurrencyTests.cs` — the test that proves `Naive` loses money
-- `src/Ledger.Api/IdempotencyFingerprint.cs` — replay versus conflict
-- [docs/decisions.md](docs/decisions.md) — why each of these, and what it cost
+- `db/migrations/0001_initial_schema.sql`: the triggers that do the enforcing
+- `src/Ledger.Api/Services/TransferService.cs`: the four concurrency strategies
+- `tests/Ledger.Tests/ConcurrencyTests.cs`: the test that proves `Naive` loses money
+- `src/Ledger.Api/IdempotencyFingerprint.cs`: replay versus conflict
+- [docs/decisions.md](docs/decisions.md): why each of these, and what it cost
 
 ## Known gaps
 
-- No UI for creating accounts — use the seeder or the API directly
+- No UI for creating accounts: use the seeder or the API directly
 - No endpoint for issuing or revoking API keys; revocation is a SQL update
 - Single instance only: migrations run at startup without a lock, so two instances
   starting together could race
