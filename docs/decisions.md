@@ -174,3 +174,99 @@ regenerates it, and treating that as a different request would defeat the purpos
   comparison.
 - The transfer strategies still raise a conflict on a repeated key. They exist for the benchmark
   and have no HTTP surface, so this is recorded rather than fixed.
+
+## 7. Account history is read from a denormalised column
+
+`entry_line.occurred_at` is a copy of its parent entry's timestamp.
+
+Paging an account's history means filtering on `entry_line.account_id` and ordering by
+`journal_entry.occurred_at` — two tables. Postgres therefore has to read every line for
+the account, join, sort, and discard all but one page, so the cost grows with the
+account's whole history rather than with the page size. With the timestamp on
+`entry_line`, one index on `(account_id, occurred_at desc, entry_id desc)` serves the
+filter and the sort together and stops after `limit` rows.
+
+The copy cannot drift, because the application cannot write it: a `before insert` trigger
+reads it from the entry, and `entry_line` is append-only, so there is no update path that
+could change one without the other. The migration that added it had to disable the
+append-only trigger to backfill existing rows — the one place in the schema that steps
+around its own rule, and only inside that migration.
+
+Cost: one more column, one more trigger, and a migration that is not purely additive.
+
+**Not chosen:** keeping the join and accepting the scan. Correct, and fine at demo size;
+it degrades exactly where a ledger is expected to grow.
+
+## 8. Passwords and API keys are hashed differently, on purpose
+
+Passwords: PBKDF2-HMAC-SHA512, 210,000 iterations, 16-byte salt.
+API keys and session tokens: plain SHA-256.
+
+These look inconsistent and are not. A slow hash exists to make guessing expensive, and
+guessing is only a threat when the secret has low entropy — human-chosen passwords do.
+An API key here is 256 bits straight from a CSPRNG, and a session token likewise; there
+is no dictionary, no pattern and no realistic search space, so a slow hash would add
+latency to every single request and defend against nothing.
+
+OWASP's current figure for PBKDF2-HMAC-SHA256 is 600,000 iterations and 210,000 for the
+SHA-512 variant. SHA-512 at 210,000 was chosen because it meets the recommendation at
+roughly a third of the CPU, which matters on a 0.1 vCPU instance where a login already
+takes about a second.
+
+The stored format carries its own iteration count (`pbkdf2-sha512$210000$salt$hash`), so
+the work factor can be raised later without invalidating existing passwords — old hashes
+verify at their own count and get rewritten on next login.
+
+**Not chosen:** Argon2id, which OWASP lists first and which is memory-hard, so each guess
+costs an attacker RAM as well as CPU. It needs a third-party package and 19 MiB per login
+on a 512 MB instance. This is the weakest decision in the project and the first one I would
+revisit on real hardware.
+
+**Also deliberate:** an unknown email still runs a verification against a dummy hash before
+returning. Without it, a wrong password costs 210,000 iterations and an unknown address
+returns instantly, and that difference lets anyone enumerate registered emails with a
+stopwatch.
+
+## 9. Migrations run at startup, behind a flag
+
+`Ledger:RunMigrationsOnStartup` defaults to on in Development and is set explicitly in
+production via `render.yaml`.
+
+The alternative was to tie migrations to the Development environment, which is what the
+first version did — and which would have meant running production as Development to get a
+schema, turning on `Include Error Detail` and putting row values into error messages. The
+flag separates "should the schema be applied" from "how verbose should failures be",
+which were never the same question.
+
+This is safe only because exactly one instance starts at a time. DbUp takes no lock, so
+two instances booting together could both find the journal table empty and both try to
+apply the same script. Scaling past one instance means moving migrations to a separate
+step that runs before the new version starts.
+
+Recorded here rather than discovered later: the deployment is single-instance, and that
+is load-bearing.
+
+## 10. Workspaces carry authorization, and absence is 404
+
+Accounts belong to a workspace. Users hold a role in each workspace they are a member of
+(`owner`, `editor`, `viewer`), and every ledger route is scoped to one.
+
+Two consequences shaped the schema. Account codes became unique per workspace rather than
+globally, because every user naturally wants an account called `cash` — which meant
+replacing the constraint and the error-code check that maps a duplicate to 409. And API
+keys are bound to a workspace, so a machine client acts inside exactly one, with its role
+implied by its scopes.
+
+Entries and transfers verify that every account they name belongs to the workspace in the
+path. Without that check, an account id — a value that appears in every API response — is
+enough to post into someone else's books. This is the only authorization check that cannot
+be expressed as a policy on the endpoint, because it depends on the request body.
+
+A workspace you are not a member of returns **404, not 403**. 403 would confirm that it
+exists, turning the API into a way to enumerate workspaces by slug. Inside a workspace you
+can reach, a write your role does not permit is 403, because there the existence is no
+longer a secret.
+
+**Not chosen:** a single shared ledger with global roles. Simpler, but a public demo then
+means anyone can write on the data everyone sees. Per-user sandboxes plus a shared
+read-only workspace let strangers use the write paths without using them on each other.
