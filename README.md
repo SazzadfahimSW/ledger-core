@@ -1,137 +1,181 @@
-
-[![CI](https://github.com/SazzadfahimSW/ledger-core/actions/workflows/ci.yml/badge.svg)](https://github.com/SazzadfahimSW/ledger-core/actions/workflows/ci.yml)
 # ledger-core
 
-A double-entry ledger service in ASP.NET Core and PostgreSQL. Correctness under concurrency and
-failure is the point; the feature surface is deliberately small.
+[![CI](https://github.com/SazzadfahimSW/ledger-core/actions/workflows/ci.yml/badge.svg)](https://github.com/SazzadfahimSW/ledger-core/actions/workflows/ci.yml)
+
+**Live: https://ledger-core-3b66.onrender.com** — sign up and you get your own workspace to post into.
+
+A double-entry ledger service where correctness is enforced by PostgreSQL rather than
+trusted to application code, with an Angular console on top that makes the parts you
+would otherwise have to take on faith — idempotent retries, concurrent overdraft
+protection, journal-versus-balance reconciliation — things you can click.
+
+Built with .NET 11, PostgreSQL 17, Angular and raw ADO.NET. No ORM: every query is SQL
+you can read.
+
+> The free instance sleeps after 15 minutes idle. The first request may take up to a
+> minute while the container and the database both wake up.
 
 ## Invariants
 
-These must hold at all times, under any sequence of crashes, retries, or concurrent requests.
+These hold no matter what the application does, because the database refuses to store
+anything else.
 
-1. Every journal entry's debits equal its credits.
-2. The signed sum of all entry lines across the ledger is zero.
-3. An acknowledged transfer is never applied twice.
-4. A stored balance always equals the sum of that account's lines.
-5. No entry is modified or deleted after it is written.
+| # | Invariant | Enforced by |
+|---|---|---|
+| 1 | Every journal entry sums to zero, per currency | Deferred constraint trigger (`assert_entry_balanced`) |
+| 2 | Posted entries and lines are never edited or deleted | `before update or delete` triggers |
+| 3 | A line can never carry a currency its account does not hold | Composite foreign key `(account_id, currency)` |
+| 4 | Materialised balances equal the sum of the journal | Maintained in-transaction, provable via `/reconciliation` |
+| 5 | A retried write never posts twice | Unique idempotency key plus a SHA-256 request fingerprint |
+| 6 | A request can only touch accounts inside its own workspace | Checked before every entry and transfer |
 
-Every test in this repo checks one of these.
+Invariant 1 cannot be a row-level `CHECK`, because the condition spans rows that do not
+all exist yet mid-transaction. A constraint trigger marked `deferrable initially deferred`
+runs at commit, which is the first moment the question can be asked.
 
-## Design
+## Design notes
 
-**Money is `bigint` minor units, signed.** Debits positive, credits negative, so "balanced" means
-sums to zero — the cheapest possible check. A `Money` value type carries the currency and refuses
-to combine two different ones. It's a record class rather than a struct so that `default(Money)`
-can't produce a value with a null currency that never went through the constructor.
+**Money is an integer.** Amounts are signed `bigint` minor units — cents, not dollars.
+`Money` is a record *class*, not a struct, so there is no `default(Money)` that bypasses
+the constructor's currency validation. Debits are positive, credits negative; an entry
+balances when its lines sum to zero.
 
-**The rules live in the database, not in application code.** Debits equalling credits is a
-deferred constraint trigger, because a row-level `CHECK` cannot see sibling rows and both legs of
-an entry don't exist until the transaction is nearly done. A line in the wrong currency is
-impossible by construction: `entry_line (account_id, currency)` is a foreign key to
-`account (id, currency)`. The journal is append-only, enforced by triggers that reject every
-`UPDATE` and `DELETE`. None of this can be bypassed by a future code path, a migration script, or
-someone at a `psql` prompt.
+**Balances are materialised, and that made writes slower.** `account_balance` is updated
+inside the same transaction as the entry. Recomputing from the journal on every read is
+correct but gets slower with history; a stored balance is O(1) to read and can drift, so
+`/reconciliation` recomputes from the journal and reports any account where the two
+disagree. The honest cost: in a write-heavy benchmark it took throughput from 133/s to
+105/s. It buys read performance that this benchmark doesn't measure.
 
-**Balances are maintained, and checked.** `account_balance` is updated inside the same transaction
-as the entry. Because a maintained total can drift, `GET /reconciliation` recomputes every balance
-from the journal and reports any disagreement. A test deliberately corrupts a balance row and
-asserts reconciliation catches it — a consistency check that only ever returns "all clear" proves
-nothing.
+**Idempotency is a fingerprint, not just a key.** Each entry stores the SHA-256 of its
+description and lines. A retry with the same key and the same content replays the
+original entry and returns 200. The same key with *different* content returns 409 — that
+is a client bug, not a retry. `occurredAt` is deliberately excluded from the fingerprint,
+since a retry naturally carries a later timestamp.
+
+**Pagination is keyset, not offset.** On an append-only journal, `offset` both drifts
+(new rows shift later pages) and degrades (Postgres walks the rows it discards). Cursors
+are opaque and versioned, and the entry cursor is a composite of `(occurred_at, entry_id)`
+because timestamps tie, and a tie at a page boundary either duplicates or skips a row.
+
+`entry_line.occurred_at` is denormalised from its entry so one index serves the account
+filter and the time sort together. A `before insert` trigger writes it and the table is
+append-only, so the copy cannot drift — the application has no way to set it.
+
+**Two ways to authenticate, one way to authorize.** An `X-API-Key` header means a machine
+client; no header means a browser with a session cookie. A policy scheme picks the handler
+per request, and both land on the same scope and role checks. Sessions are stored
+server-side as token hashes rather than encrypted cookies, because the container does not
+persist data-protection keys and every deploy would otherwise sign everyone out.
+
+Passwords use PBKDF2-HMAC-SHA512 at 210,000 iterations. Argon2id would be better and
+needs a third-party package; the trade-off is recorded in [docs/decisions.md](docs/decisions.md).
+API keys are hashed with plain SHA-256 on purpose — they are 256 bits of CSPRNG output,
+so there is no dictionary for a slow hash to defend against.
 
 ## Concurrency
 
-A ledger that lets two concurrent withdrawals see the same balance will invent money. This is
-measured, not assumed.
+The hard case: many transfers out of one account at once, where each checks the balance
+before deciding. Four strategies were implemented and measured against the same race —
+200 transfers, 20-way concurrency, one source account.
 
-### The race
-
-The naive implementation reads the balance, checks it, then writes. Ten simultaneous withdrawals
-of 200 from an account holding 1000:
-
-| | succeeded | final balance |
-|---|---|---|
-| naive | 10 / 10 | **−1000** |
-
-Every caller read 1000 before any of them had written. (Recorded from a run during development;
-the current suite tests only the three correct strategies.)
-
-### Three fixes, all correct
-
-**Row lock** — `SELECT … FOR UPDATE` on the account row inside the transaction. The row is a mutex
-for that account. Writers queue.
-
-**Serializable** — no locks taken. Postgres detects the read/write dependency at commit, aborts one
-transaction with `40001`, and the caller retries with exponential backoff and full jitter.
-
-**Optimistic version** — reads the balance and its version without locking, then commits only if
-the version is untouched. The conditional update is both the check and, once it succeeds, the hold
-for the rest of the transaction. It is not lock-free; it is conflict-detecting.
-
-### Cost under contention
-
-Every transaction against the same account — deliberately the worst case for anything that retries.
-
-| strategy | 10 concurrent withdrawals | 200 transfers @ 20 concurrent | retries / conflicts |
+| Strategy | Throughput | Retries / conflicts | Overdraws? |
 |---|---|---|---|
-| row lock | 5/10, balance 0, 84 ms | 105 /s | 0 |
-| serializable | 5/10, balance 0, 208 ms | 80 /s | 420 |
-| optimistic version | 5/10, balance 0, 321 ms | 68 /s | 441 |
+| `Naive` | — | — | **Yes** — reads the balance outside the transaction |
+| `RowLock` | 105/s | 0 | No |
+| `Serializable` | 80/s | 420 serialization retries | No |
+| `OptimisticBalance` | 68/s | 441 version conflicts | No |
 
-**When contention concentrates on one row, blocking beats retrying.** A lock pays for waiting; a
-retry scheme pays for the aborted work *and* the backoff before trying again. Serializable threw
-away roughly two attempts per success; optimistic versioning rather more. Spread the same load
-across many accounts and this inverts — conflicts become rare, the retry schemes stop paying for
-them, and the lock is left adding waiting for no benefit.
+`RowLock` ships, configurable via `Ledger:TransferStrategy`. `Naive` is kept as the
+control: it is the version that looks right and loses money, and the test proving it
+fails is more convincing than the three that pass.
 
-### Two things this benchmark does not show
-
-**Narrowing the read did not reduce conflicts.** The balance read was originally a `sum()` over an
-index range; it is now a single row by primary key. Serializable's retries went from 533 to 420 —
-essentially unchanged. The conflict was never about how much the transaction read, but that every
-transaction reads and writes the same row.
-
-**Materialising the balance made this workload slower.** Row-lock throughput fell from 133/s to
-105/s once each transfer began updating two balance rows in addition to writing the entry. The
-stored balance buys cheap reads, and this benchmark measures no reads at all. The read-side win is
-real but unmeasured here; measuring it is the obvious next step.
-
-Numbers are from one laptop and are comparative, not absolute.
-
-**What I'd ship:** row locking where contention concentrates on single hot accounts; serializable
-for multi-account operations, where the deterministic lock ordering needed to avoid deadlock is
-easy to get wrong.
+A prediction that turned out wrong, kept here because it was wrong: making the balance
+read a single-row primary-key lookup was expected to collapse the serializable retry
+count. It went 533 → 420 — essentially unchanged. SSI conflicts on the data being
+written, not on the index range being read.
 
 ## Running it
 
-```bash
-docker compose up -d                              # Postgres only; run the API from your IDE
-dotnet test                                       # integration tests against real Postgres
-dotnet run --project src/Ledger.Api
+**Everything in containers:**
 
-docker compose --profile full up -d --build       # or the whole stack in containers
-curl http://localhost:8080/health
+```
+docker compose --profile full up --build
 ```
 
-Migrations are plain SQL in `db/migrations`, applied by DbUp in filename order — at startup in
-Development, and by the test fixture before each run. `/health` checks the database, not just
-the process; the service is useless without it.
+Then open http://localhost:8080.
 
-## Endpoints
+**For development**, two terminals:
 
-| | |
-|---|---|
-| `POST /accounts` | create an account and its balance row |
-| `POST /entries` | post a balanced journal entry |
-| `GET /accounts/{id}/balance` | maintained balance, 404 if the account is unknown |
-| `GET /reconciliation` | every account whose stored balance disagrees with its journal |
+```
+docker compose up -d
+dotnet run --project src/Ledger.Api
+```
 
-## Decisions
+```
+cd web
+npm start
+```
 
-Non-obvious choices are recorded in [docs/decisions.md](docs/decisions.md) — money
-representation, where the invariants live, concurrency strategy, idempotency semantics.
+The Angular dev server proxies the API, so the browser sees one origin and session
+cookies behave exactly as they do in production. Open http://localhost:4200.
+
+Local configuration goes in `src/Ledger.Api/appsettings.Development.json`, which is
+gitignored. Copy `appsettings.Development.example.json` and fill in your connection
+string and a bootstrap API key.
+
+**Tests** need Docker running — they start a real PostgreSQL via Testcontainers rather
+than mocking the database, which is the only way to test triggers and isolation levels:
+
+```
+dotnet test
+```
+
+54 tests, all against real Postgres.
+
+## API
+
+Everything except `/health` requires either an `X-API-Key` header or a session cookie.
+Ledger routes are scoped to a workspace you are a member of; one you are not in returns
+404 rather than 403, so the API cannot be used to enumerate workspaces.
+
+| Method | Route | |
+|---|---|---|
+| GET | `/health` | Liveness and database check, unauthenticated |
+| POST | `/auth/signup` | Creates a user, a personal workspace, and a session |
+| POST | `/auth/login` | |
+| POST | `/auth/logout` | |
+| GET | `/auth/me` | |
+| GET | `/workspaces` | Workspaces you belong to, with your role |
+| GET | `/workspaces/{slug}/accounts` | Keyset paginated |
+| POST | `/workspaces/{slug}/accounts` | |
+| GET | `/workspaces/{slug}/accounts/{id}/balance` | |
+| GET | `/workspaces/{slug}/accounts/{id}/entries` | Keyset paginated, newest first |
+| POST | `/workspaces/{slug}/entries` | Must balance to zero |
+| POST | `/workspaces/{slug}/transfers` | Idempotent; 422 on overdraft |
+| GET | `/workspaces/{slug}/reconciliation` | Journal versus stored balances |
+| GET | `/workspaces/{slug}/summary` | Totals by account kind |
+| GET | `/workspaces/{slug}/activity` | Daily entry counts and volume |
+| POST | `/workspaces/{slug}/demo/seed` | Chart of accounts plus two weeks of entries |
+| POST | `/workspaces/{slug}/demo/contention` | Runs the concurrency benchmark server-side |
+
+Status codes worth noting: a missing credential is 401, a credential without the right
+scope or role is 403, an overdraft is 422, a reused idempotency key with different
+content is 409, and exhausted serialization retries is 503.
+
+## Where to look first
+
+- `db/migrations/0001_initial_schema.sql` — the triggers that do the enforcing
+- `src/Ledger.Api/Services/TransferService.cs` — the four concurrency strategies
+- `tests/Ledger.Tests/ConcurrencyTests.cs` — the test that proves `Naive` loses money
+- `src/Ledger.Api/IdempotencyFingerprint.cs` — replay versus conflict
+- [docs/decisions.md](docs/decisions.md) — why each of these, and what it cost
+
 ## Known gaps
 
-- A retried idempotency key returns 409 rather than replaying the original response. Correct
-  idempotency returns the first result; this is the next thing to fix.
-- No read-side benchmark, so the stored balance's benefit is unquantified.
-- No observability beyond test instrumentation.
+- No UI for creating accounts — use the seeder or the API directly
+- No endpoint for issuing or revoking API keys; revocation is a SQL update
+- Single instance only: migrations run at startup without a lock, so two instances
+  starting together could race
+- One currency per account and no conversion between them
+- The free database is capped at 1 GB, and the free instance sleeps after 15 minutes

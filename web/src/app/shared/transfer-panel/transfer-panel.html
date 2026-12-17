@@ -9,7 +9,7 @@
   } @else if (accounts().length < 2) {
     <p class="empty">Seed the workspace first — a transfer needs two accounts.</p>
   } @else {
-    <form (ngSubmit)="send(false)">
+    <form (submit)="$event.preventDefault(); send(false)">
       <label class="field">
         <span>From</span>
         <select (change)="pick('from', $event)">

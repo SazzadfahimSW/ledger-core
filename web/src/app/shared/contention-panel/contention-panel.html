@@ -3,17 +3,17 @@
     <h2>Concurrency</h2>
     <span class="label">Many transfers at once, out of one account</span>
   </div>
-
   <p class="empty" style="margin-top: 0">
-    Every run fires the requested number of transfers in parallel out of <code>cash</code>.
-    Whatever the strategy, the source balance must never go negative and nothing may be lost —
-    the strategies differ in how they pay for that.
+    Each run resets <code>cash</code> to 60% of what the run will try to spend, then fires
+    every transfer in parallel. The account must run out partway through: a correct strategy
+    refuses the rest and stops at zero. <strong>Naive</strong> checks the balance outside the
+    transaction, so it keeps going and overdraws.
   </p>
 
   @if (!canWrite()) {
     <p class="empty">You have read-only access to this workspace.</p>
   } @else {
-    <form (ngSubmit)="run()">
+    <form (submit)="$event.preventDefault(); run()">
       <label class="field">
         <span>Strategy</span>
         <select (change)="setStrategy($event)">
@@ -44,7 +44,7 @@
       <p class="error" style="margin-top: 1rem">{{ message }}</p>
     }
 
-    @if (result(); as run) {
+        @if (result(); as run) {
       <div class="grid">
         <div class="stat">
           <span class="label">Succeeded</span>
@@ -71,22 +71,33 @@
           <strong class="num">{{ run.versionConflicts }}</strong>
         </div>
         <div class="stat">
+          <span class="label">Started with</span>
+          <strong class="num muted">{{ run.startingBalanceMinor | money }}</strong>
+        </div>
+        <div class="stat">
           <span class="label">Source left</span>
-          <strong class="num" [class.bad]="run.sourceBalanceMinor < 0">
+          <strong class="num" [class.bad]="run.sourceBalanceMinor < 0"
+                  [class.good]="run.sourceBalanceMinor >= 0">
             {{ run.sourceBalanceMinor | money }}
           </strong>
         </div>
-        <div class="stat">
-          <span class="label">Destination</span>
-          <strong class="num">{{ run.sinkBalanceMinor | money }}</strong>
-        </div>
       </div>
 
-      <p class="empty" style="margin-bottom: 0">
-        Run the same numbers against each strategy and compare retries and elapsed time.
-        <strong>Naive</strong> is the control: it checks the balance outside the transaction,
-        so it is the one that can overdraw.
-      </p>
+      @if (run.sourceBalanceMinor < 0) {
+        <p class="bad" style="margin-bottom: 0">
+          Overdrawn by {{ -run.sourceBalanceMinor | money }}. {{ run.succeeded }} transfers of
+          {{ run.amountMinor | money }} committed against a balance that only covered
+          {{ run.startingBalanceMinor | money }} — every one of them read the balance before any
+          of the others had written theirs.
+        </p>
+      } @else {
+        <p class="empty" style="margin-bottom: 0">
+          {{ run.refused }} transfers were refused once the money ran out, and the balance
+          stopped at zero rather than going past it.
+        </p>
+      }
     }
+      
+    
   }
 </section>

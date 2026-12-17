@@ -61,6 +61,8 @@ export interface ContentionResult {
   elapsedMs: number;
   serializationRetries: number;
   versionConflicts: number;
+  startingBalanceMinor: number;
+  amountMinor: number;
   sourceBalanceMinor: number;
   sinkBalanceMinor: number;
 }

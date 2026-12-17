@@ -9,12 +9,15 @@ public sealed record SeedResult(int AccountsCreated, int EntriesPosted);
 public sealed record ContentionResult(
     string Strategy, int Attempted, int Succeeded, int Refused, int GaveUp,
     long ElapsedMs, long SerializationRetries, long VersionConflicts,
+    long StartingBalanceMinor, long AmountMinor,
     long SourceBalanceMinor, long SinkBalanceMinor);
 
 public sealed class DemoService
 {
     public const int MaxTransfers = 100;
     public const int MaxConcurrency = 20;
+
+    private const long TransferAmountMinor = 10_000;
 
     private static readonly (string Code, string Name, string Kind)[] Chart =
     [
@@ -58,18 +61,7 @@ public sealed class DemoService
             }
         }
 
-        var ids = new Dictionary<string, Guid>();
-
-        await using (var conn = await _db.OpenAsync(ct))
-        {
-            foreach (var (code, _, _) in Chart)
-            {
-                var id = await _dashboard.FindAccountIdByCodeAsync(conn, workspaceId, code, ct)
-                    ?? throw new InvalidOperationException($"seeded account '{code}' is missing");
-
-                ids[code] = id;
-            }
-        }
+        var ids = await ResolveAsync(workspaceId, ct);
 
         var posted = 0;
         var today = DateTimeOffset.UtcNow;
@@ -103,16 +95,12 @@ public sealed class DemoService
         transfers = Math.Clamp(transfers, 1, MaxTransfers);
         concurrency = Math.Clamp(concurrency, 1, MaxConcurrency);
 
-        Guid source, sink;
+        var ids = await ResolveAsync(workspaceId, ct);
+        var source = ids["cash"];
+        var sink = ids["bank"];
 
-        await using (var conn = await _db.OpenAsync(ct))
-        {
-            source = await _dashboard.FindAccountIdByCodeAsync(conn, workspaceId, "cash", ct)
-                ?? throw new AccountNotFoundException("seed the workspace before running the demo");
-
-            sink = await _dashboard.FindAccountIdByCodeAsync(conn, workspaceId, "bank", ct)
-                ?? throw new AccountNotFoundException("seed the workspace before running the demo");
-        }
+        var starting = await ResetSourceAsync(
+            workspaceId, source, ids["opening"], transfers * TransferAmountMinor * 3 / 5, ct);
 
         var retriesBefore = _transfers.SerializationRetries;
         var conflictsBefore = _transfers.VersionConflicts;
@@ -131,7 +119,8 @@ public sealed class DemoService
                 try
                 {
                     await _transfers.TransferAsync(
-                        strategy, workspaceId, source, sink, new Money(100, "USD"),
+                        strategy, workspaceId, source, sink,
+                        new Money(TransferAmountMinor, "USD"),
                         Guid.NewGuid().ToString(), token);
 
                     Interlocked.Increment(ref succeeded);
@@ -155,13 +144,49 @@ public sealed class DemoService
         var sourceBalance = await _ledger.GetBalanceAsync(workspaceId, source, ct);
         var sinkBalance = await _ledger.GetBalanceAsync(workspaceId, sink, ct);
 
+        _logger.LogInformation(
+            "Contention run {Strategy}: {Succeeded} of {Attempted}, source left {Balance}",
+            strategy, succeeded, transfers, sourceBalance);
+
         return new ContentionResult(
             strategy.ToString(), transfers, succeeded, refused, gaveUp,
             sw.ElapsedMilliseconds,
             _transfers.SerializationRetries - retriesBefore,
             _transfers.VersionConflicts - conflictsBefore,
+            starting, TransferAmountMinor,
             sourceBalance?.AmountMinor ?? 0,
             sinkBalance?.AmountMinor ?? 0);
+    }
+
+    private async Task<long> ResetSourceAsync(
+        Guid workspaceId, Guid source, Guid opening, long target, CancellationToken ct)
+    {
+        var current = await _ledger.GetBalanceAsync(workspaceId, source, ct);
+        var delta = target - (current?.AmountMinor ?? 0);
+
+        if (delta != 0)
+        {
+            await PostAsync(workspaceId, DateTimeOffset.UtcNow, "reset for concurrency demo",
+                (source, delta), (opening, -delta), ct);
+        }
+
+        return target;
+    }
+
+    private async Task<Dictionary<string, Guid>> ResolveAsync(
+        Guid workspaceId, CancellationToken ct)
+    {
+        var ids = new Dictionary<string, Guid>();
+
+        await using var conn = await _db.OpenAsync(ct);
+
+        foreach (var (code, _, _) in Chart)
+        {
+            ids[code] = await _dashboard.FindAccountIdByCodeAsync(conn, workspaceId, code, ct)
+                ?? throw new AccountNotFoundException("seed the workspace before running the demo");
+        }
+
+        return ids;
     }
 
     private async Task<int> PostAsync(
